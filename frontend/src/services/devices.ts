@@ -1,0 +1,107 @@
+import { api } from './iosense/api'
+
+/**
+ * Device reads — one endpoint (logged in iosense.md):
+ * - findUserDevices  PUT /account/devices/{skip}/{limit}
+ * List responses inline all metadata (properties) needed for trigger config.
+ */
+export interface RawSensor {
+  sensorId: string
+  sensorName: string
+}
+
+export interface RawParam {
+  paramName: string
+  paramValue: unknown
+}
+
+export interface RawDevice {
+  devID: string
+  devName: string
+  devTypeID: string
+  devTypeName: string
+  tags?: string[]
+  sensors?: RawSensor[]
+  params?: Record<string, RawParam[]>
+  unitSelected?: Record<string, string>
+  location?: { latitude: number; longitude: number }
+  star?: boolean
+  isHidden?: boolean
+  timeCreated?: string
+  /**
+   * Metadata properties (thresholds, "Filter 1" areas). Inlined in
+   * findUserDevices list responses (confirmed from live payloads 2026-08-06;
+   * the MCP spec table omits it). Filling these is mandatory for trigger
+   * config — the sole source, no per-device metadata endpoint.
+   */
+  properties?: { propertyName: string; propertyValue: unknown }[]
+}
+
+interface FindUserDevicesResponse {
+  success: boolean
+  data: {
+    totalCount: number
+    // The devices array is nested at data.data per the platform spec.
+    data: RawDevice[]
+  }
+}
+
+const PAGE_SIZE = 100
+
+export interface DeviceSearch {
+  /** Case-insensitive partial/regex match, OR logic across entries. */
+  devID?: string[]
+  devName?: string[]
+  all?: string[]
+}
+
+async function fetchDevicesPage(
+  page: number,
+  search: DeviceSearch,
+): Promise<FindUserDevicesResponse['data']> {
+  const response = await api.put<FindUserDevicesResponse>(
+    `/account/devices/${page}/${PAGE_SIZE}`,
+    { search, filter: [], order: 'default', sort: 'AtoZ' },
+  )
+  if (!response.success) {
+    throw new Error('findUserDevices returned success: false')
+  }
+  return response.data
+}
+
+/**
+ * Fetch every device matching a search: page 1 first (to learn totalCount),
+ * remaining pages in parallel. `skip` is a 1-based page number per the
+ * platform spec — if the device count ever disagrees with totalCount,
+ * re-verify that assumption against a real 2-page account first.
+ */
+export async function findDevices(search: DeviceSearch): Promise<RawDevice[]> {
+  const first = await fetchDevicesPage(1, search)
+  const totalPages = Math.max(1, Math.ceil(first.totalCount / PAGE_SIZE))
+  if (totalPages === 1) {
+    return first.data
+  }
+  const rest = await Promise.all(
+    Array.from({ length: totalPages - 1 }, (_, i) => fetchDevicesPage(i + 2, search)),
+  )
+  return [first.data, ...rest.map((p) => p.data)].flat()
+}
+
+/**
+ * Fetch specific devices by exact devID list. The platform search is a
+ * partial-match OR, so results are filtered back to exact IDs. Chunked to
+ * keep request bodies bounded at ~2,400 IDs per account.
+ */
+export async function fetchDevicesByIds(devIDs: string[]): Promise<RawDevice[]> {
+  const unique = [...new Set(devIDs)]
+  if (unique.length === 0) return []
+  // Chunk size matches PAGE_SIZE so each chunk resolves in one request.
+  const CHUNK = 100
+  const chunks: string[][] = []
+  for (let i = 0; i < unique.length; i += CHUNK) {
+    chunks.push(unique.slice(i, i + CHUNK))
+  }
+  const results = await Promise.all(chunks.map((ids) => findDevices({ devID: ids })))
+  const wanted = new Set(unique)
+  return results.flat().filter((d) => wanted.has(d.devID))
+}

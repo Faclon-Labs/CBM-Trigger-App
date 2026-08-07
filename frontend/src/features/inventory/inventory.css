@@ -1,0 +1,998 @@
+/* Inventory feature styles — design-sdk tokens only, so [data-theme="dark"]
+   on <html> restyles everything without extra rules.
+
+   z-index ladder (keep in one place):
+     sticky thead th ................ 1
+     sticky first-column td ......... 1
+     sticky header ∩ first column ... 2
+     filter toolbar ................. 2
+     bulk action bar ................ 3
+     portaled menus / popovers ...... 100
+     Drawer / Modal ................. SDK-managed (above all)              */
+
+/* ── Page shell ─────────────────────────────────────────────────────── */
+
+.policy-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-16, 16px);
+  padding: var(--spacing-12, 12px) 0 var(--spacing-16, 16px);
+}
+
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-16, 16px);
+}
+
+.page-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+.page-subtitle {
+  margin: var(--spacing-4, 4px) 0 0;
+  font-size: 14px;
+  color: var(--text-default-secondary, #5f5f66);
+  max-width: 640px;
+}
+
+.page-header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-12, 12px);
+  padding-top: var(--spacing-4, 4px);
+}
+
+/* ── KPI strip — mockup style: number left, icon circle right ───────── */
+
+.kpi-strip {
+  display: flex;
+  background: var(--surface-default, #fff);
+  border: 1px solid var(--border-gray-subtle, #ececef);
+  border-radius: var(--radius-8, 8px);
+  overflow-x: auto;
+}
+
+.kpi-metric {
+  flex: 1 1 0;
+  min-width: 150px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-12, 12px);
+  padding: var(--spacing-12, 12px) var(--spacing-16, 16px);
+}
+
+.kpi-metric + .kpi-metric {
+  border-left: 1px solid var(--border-gray-subtle, #ececef);
+}
+
+.kpi-metric-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.kpi-number {
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-number-blue { color: var(--text-accent-blue, #2563eb); }
+.kpi-number-green { color: var(--text-accent-green, #16a34a); }
+.kpi-number-gray { color: var(--text-default-primary, #27272a); }
+.kpi-number-amber { color: var(--text-accent-orange, #d97706); }
+.kpi-number-red { color: var(--text-default-negative, #dc2626); }
+.kpi-number-violet { color: #7c3aed; }
+
+.kpi-metric-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-default-primary, #27272a);
+  white-space: nowrap;
+}
+
+.kpi-metric-scope {
+  font-size: 11px;
+  color: var(--text-default-tertiary, #a1a1aa);
+}
+
+.kpi-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.kpi-icon-blue { background: #dbeafe; color: #1d4ed8; }
+.kpi-icon-green { background: #dcfce7; color: #15803d; }
+.kpi-icon-gray { background: #e2e8f0; color: #475569; }
+.kpi-icon-amber { background: #fef3c7; color: #b45309; }
+.kpi-icon-red { background: #fee2e2; color: #b91c1c; }
+.kpi-icon-violet { background: #ede9fe; color: #6d28d9; }
+
+/* ── Table region: fills the viewport once the page has collapsed ──── */
+
+.table-card {
+  background: transparent;
+  padding: 0;
+  /* 100vh minus the sticky top-nav bar; rows scroll inside. */
+  height: calc(100vh - 56px);
+  display: flex;
+  flex-direction: column;
+}
+
+.filter-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-8, 8px);
+  padding: var(--spacing-12, 12px) var(--spacing-16, 16px);
+  background: var(--surface-default, #fff);
+  border: 1px solid var(--border-gray-subtle, #ececef);
+  border-radius: var(--radius-8, 8px);
+  margin-bottom: var(--spacing-12, 12px);
+  flex-shrink: 0;
+  /* Keep open filter dropdowns above the table's sticky header. */
+  position: relative;
+  z-index: 2;
+}
+
+.filter-toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--spacing-12, 12px);
+}
+
+.filter-search {
+  min-width: 180px;
+  max-width: 280px;
+  flex: 1 1 180px;
+}
+
+.filter-field {
+  min-width: 128px;
+  flex: 1 1 140px;
+  max-width: 180px;
+}
+
+.filter-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-8, 8px);
+  font-size: 13px;
+  color: var(--text-default-secondary, #5f5f66);
+  padding-bottom: var(--spacing-8, 8px);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.filter-reset {
+  margin-left: auto;
+  padding-bottom: var(--spacing-4, 4px);
+}
+
+.filter-active-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-8, 8px);
+}
+
+/* Pill fields: labels visually hidden (kept for accessibility), rounded
+   triggers with icon + value like the reference design. */
+.filter-toolbar .fds-field-header {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.filter-toolbar .fds-text-input__field {
+  border-radius: 10px;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.filter-toolbar .fds-text-input__field:hover {
+  border-color: var(--border-gray-default, #cbd5e1);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+.filter-toolbar .fds-text-input__field:focus-within {
+  border-color: var(--border-accent-blue, #2563eb);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+/* Dropdown menus: rounded, soft shadow, roomy items, blue selection.
+   SelectInput portals into .fds-select-input__popover; DropdownMenu is used
+   by the header kebab + More menu — style both. */
+.fds-dropdown-menu,
+.fds-select-input__popover {
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.14);
+  overflow: hidden;
+}
+
+/* Compact rows: single tight padding layer (the SDK stacks item + wrapper
+   paddings, which made rows ~48px tall). */
+.fds-dropdown-menu .fds-action-list-item,
+.fds-select-input__popover .fds-action-list-item {
+  padding-top: 0;
+  padding-bottom: 0;
+  transition: background 120ms ease;
+}
+
+.fds-dropdown-menu .fds-action-list-item .fds-action-list-item__wrapper,
+.fds-select-input__popover .fds-action-list-item .fds-action-list-item__wrapper {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.fds-dropdown-menu .fds-action-list-item--selected,
+.fds-select-input__popover .fds-action-list-item--selected {
+  background: var(--surface-accent-blue-subtle, #eff6ff);
+}
+
+.fds-dropdown-menu .fds-action-list-item--selected .fds-action-list-item__title,
+.fds-select-input__popover .fds-action-list-item--selected .fds-action-list-item__title {
+  color: var(--text-accent-blue, #2563eb);
+  font-weight: 600;
+}
+
+.fds-select-input__popover {
+  animation: menu-in 130ms ease;
+  transform-origin: top left;
+}
+
+/* Multi-select checkboxes: match the app's checkbox language (rounded,
+   light border, blue fill when selected) instead of the sharp default. */
+.fds-select-input__popover .fds-action-list-item__checkbox-box,
+.fds-dropdown-menu .fds-action-list-item__checkbox-box {
+  border-radius: var(--radius-4, 4px);
+  border: 1.5px solid #cbd5e1;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.fds-select-input__popover .fds-action-list-item:hover .fds-action-list-item__checkbox-box,
+.fds-dropdown-menu .fds-action-list-item:hover .fds-action-list-item__checkbox-box {
+  border-color: var(--border-accent-blue, #2563eb);
+}
+
+.fds-select-input__popover .fds-action-list-item--selected .fds-action-list-item__checkbox-box,
+.fds-dropdown-menu .fds-action-list-item--selected .fds-action-list-item__checkbox-box {
+  background: var(--surface-accent-blue-intense, #2563eb);
+  border-color: var(--border-accent-blue, #2563eb);
+}
+
+/* Keyboard hint inside the search field ("/" focuses it). */
+.filter-search {
+  position: relative;
+}
+
+.filter-search-kbd {
+  position: absolute;
+  right: 10px;
+  bottom: 9px;
+  padding: 0 6px;
+  border: 1px solid var(--border-gray-subtle, #e4e4e7);
+  border-radius: var(--radius-4, 4px);
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--text-default-tertiary, #a1a1aa);
+  background: var(--surface-raised, #fafafa);
+  pointer-events: none;
+}
+
+/* Dropdown menus fade + scale in, items ease on hover. */
+.fds-dropdown-menu {
+  animation: menu-in 130ms ease;
+  transform-origin: top left;
+}
+
+.fds-action-list-item {
+  transition: background 120ms ease;
+}
+
+@keyframes menu-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Column-header action menu (⋮ on the last escalation column) */
+.header-filter-trigger {
+  position: relative;
+  display: inline-flex;
+}
+
+.header-filter-menu {
+  position: fixed;
+  z-index: 100;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+/* Visible keyboard focus on the custom interactive elements —
+   :focus-visible / :has(:focus-visible) so mouse clicks show no ring. */
+.esc-card:focus-visible,
+.filter-switch:has(:focus-visible) {
+  outline: 2px solid var(--border-accent-blue, #2563eb);
+  outline-offset: 1px;
+}
+
+.inventory-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-12, 12px);
+  padding: var(--spacing-48, 48px) 0;
+  color: var(--text-default-secondary, #5f5f66);
+}
+
+.inventory-error-text {
+  color: var(--text-default-negative, #c4320a);
+  margin: 0;
+}
+
+.inventory-count {
+  margin: var(--spacing-12, 12px) 0 0;
+  color: var(--text-default-secondary, #5f5f66);
+  font-size: 12px;
+}
+
+/* ── Device detail drawer ───────────────────────────────────────────── */
+
+/* Spec width; the SDK caps the panel at 420px by default. */
+@media (min-width: 1024px) {
+  .fds-drawer__panel {
+    width: 450px;
+  }
+}
+
+.drawer-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-16, 16px);
+}
+
+.drawer-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-8, 8px);
+}
+
+.drawer-section-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-default-secondary, #5f5f66);
+}
+
+.drawer-section-hint {
+  margin: -4px 0 0;
+  font-size: 11px;
+  color: var(--text-default-tertiary, #a1a1aa);
+}
+
+.drawer-thresholds {
+  display: flex;
+  flex-direction: column;
+}
+
+.drawer-threshold-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-12, 12px);
+  padding: var(--spacing-8, 8px) 0;
+  border-bottom: 1px solid var(--border-gray-subtle, #e4e4e7);
+  font-size: 13px;
+}
+
+.drawer-threshold-row:last-child {
+  border-bottom: none;
+}
+
+.drawer-threshold-row.is-invalid .drawer-threshold-values {
+  color: var(--text-default-negative, #c4320a);
+}
+
+.drawer-threshold-sensor {
+  font-weight: 500;
+}
+
+.drawer-threshold-values {
+  display: inline-flex;
+  gap: var(--spacing-16, 16px);
+  font-variant-numeric: tabular-nums;
+}
+
+.drawer-policy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-8, 8px);
+  padding: var(--spacing-8, 8px);
+  background: var(--surface-raised, #fafafa);
+  border: 1px solid var(--border-gray-subtle, #e4e4e7);
+  border-radius: var(--radius-6, 6px);
+}
+
+.drawer-policy-head {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-8, 8px);
+}
+
+.drawer-policy-sensor {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.drawer-policy-empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-default-tertiary, #a1a1aa);
+}
+
+.drawer-chain {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4, 4px);
+}
+
+.drawer-chain-level {
+  display: flex;
+  align-items: baseline;
+  gap: var(--spacing-8, 8px);
+  font-size: 13px;
+}
+
+.drawer-chain-recipients {
+  color: var(--text-default-secondary, #5f5f66);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drawer-modified {
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-default-tertiary, #a1a1aa);
+}
+
+.drawer-kv {
+  display: flex;
+  gap: var(--spacing-12, 12px);
+  font-size: 13px;
+}
+
+.drawer-kv > span:first-child {
+  flex: 0 0 100px;
+  color: var(--text-default-secondary, #5f5f66);
+}
+
+.drawer-kv > span:last-child {
+  white-space: normal;
+}
+
+/* ── Inline escalation editor popover ───────────────────────────────── */
+
+/* Fixed placement: right side, vertically centered — same spot every time. */
+.escalation-popover {
+  position: fixed;
+  right: var(--spacing-24, 24px);
+  top: 50%;
+  transform: translateY(-50%);
+  width: 400px;
+  max-width: calc(100vw - 48px);
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-12, 12px);
+  padding: var(--spacing-16, 16px);
+  background: var(--surface-default, #fff);
+  border: 1px solid var(--border-gray-subtle, #e4e4e7);
+  border-radius: var(--radius-8, 8px);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+}
+
+.escalation-popover-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-8, 8px);
+}
+
+.escalation-popover-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.escalation-popover-subtitle {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-default-secondary, #5f5f66);
+}
+
+.escalation-popover-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-8, 8px);
+  padding-top: var(--spacing-4, 4px);
+}
+
+/* ── Bulk action bar — docked full width at the bottom ──────────────── */
+
+.bulk-action-bar {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-16, 16px);
+  padding: var(--spacing-12, 12px) var(--spacing-24, 24px);
+  background: var(--surface-default, #fff);
+  border-top: 2px solid var(--border-accent-blue, #2563eb);
+  box-shadow: 0 -6px 20px rgba(15, 23, 42, 0.08);
+  white-space: nowrap;
+  overflow-x: auto;
+}
+
+.bulk-bar-left {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-12, 12px);
+}
+
+.bulk-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-8, 8px);
+}
+
+.bulk-count {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.bulk-more-menu {
+  position: fixed;
+  z-index: 100;
+}
+
+/* Pinned footer: pagination always visible below the scrolling rows. */
+.table-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--spacing-12, 12px);
+  padding: var(--spacing-8, 8px) 0;
+  flex-shrink: 0;
+}
+
+.threshold-panel-fields {
+  display: flex;
+  gap: var(--spacing-12, 12px);
+}
+
+.threshold-panel-fields > * {
+  flex: 1;
+}
+
+.threshold-panel-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-default-tertiary, #a1a1aa);
+}
+
+.save-history-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-default-tertiary, #a1a1aa);
+}
+
+/* ── Bulk escalation chain builder ──────────────────────────────────── */
+
+.bulk-escalation {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-12, 12px);
+}
+
+.bulk-chain {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-8, 8px);
+}
+
+.bulk-chain-level {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-8, 8px);
+  padding: var(--spacing-4, 4px) var(--spacing-8, 8px);
+  background: var(--surface-raised, #fafafa);
+  border: 1px solid var(--border-gray-subtle, #e4e4e7);
+  border-radius: var(--radius-6, 6px);
+  font-size: 13px;
+}
+
+.bulk-chain-recipients {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-default-secondary, #5f5f66);
+}
+
+.bulk-level-draft {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-8, 8px);
+}
+
+/* The MODAL must not scroll — the contact checklist scrolls internally. */
+.bulk-escalation {
+  gap: var(--spacing-8, 8px);
+}
+
+.bulk-escalation .escalation-form {
+  gap: var(--spacing-8, 8px);
+}
+
+.bulk-escalation .recipient-list {
+  max-height: 150px;
+}
+
+.bulk-escalation .bulk-step-title {
+  margin: 0;
+  font-size: 13px;
+}
+
+.bulk-level-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-8, 8px);
+}
+
+.bulk-level-spacer {
+  flex: 1;
+}
+
+.escalation-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-16, 16px);
+}
+
+.buffer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--spacing-12, 12px);
+}
+
+.buffer-row > :first-child {
+  flex: 1;
+}
+
+.recipient-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-8, 8px);
+}
+
+.recipient-label {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-default-secondary, #5f5f66);
+}
+
+.recipient-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-8, 8px);
+}
+
+.recipient-empty {
+  margin: 0;
+  color: var(--text-default-tertiary, #a1a1aa);
+  font-size: 13px;
+  padding: var(--spacing-8, 8px);
+}
+
+.recipient-list {
+  border: 1px solid var(--border-gray-subtle, #e4e4e7);
+  border-radius: var(--radius-6, 6px);
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.recipient-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-8, 8px);
+  padding: var(--spacing-4, 4px) var(--spacing-8, 8px);
+  border-bottom: 1px solid var(--border-gray-subtle, #e4e4e7);
+  cursor: pointer;
+  transition: background 100ms ease;
+}
+
+.recipient-row:last-child {
+  border-bottom: none;
+}
+
+.recipient-row:hover {
+  background: var(--surface-accent-blue-subtle, #eff6ff);
+}
+
+.recipient-row-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.recipient-row-name {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.recipient-row-email {
+  font-size: 11px;
+  color: var(--text-default-tertiary, #a1a1aa);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.escalation-error,
+.bulk-error {
+  color: var(--text-default-negative, #c4320a);
+  margin: 0;
+  font-size: 13px;
+}
+
+.bulk-config {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-16, 16px);
+}
+
+.bulk-step {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-8, 8px);
+}
+
+.bulk-step-title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.bulk-step-hint {
+  margin: 0;
+  color: var(--text-default-secondary, #5f5f66);
+  font-size: 13px;
+}
+
+.bulk-skipped {
+  color: var(--text-default-secondary, #5f5f66);
+  font-size: 13px;
+}
+
+/* ── Import wizard — vertical guided workflow ───────────────────────── */
+
+.wizard {
+  display: flex;
+  flex-direction: column;
+  padding: var(--spacing-4, 4px) 0;
+}
+
+.wizard-step-row {
+  position: relative;
+  display: flex;
+  gap: var(--spacing-12, 12px);
+  padding-bottom: var(--spacing-20, 20px);
+}
+
+/* Connector line between step markers. */
+.wizard-step-row:not(.is-last)::before {
+  content: '';
+  position: absolute;
+  left: 11px;
+  top: 26px;
+  bottom: 2px;
+  width: 2px;
+  background: var(--border-gray-subtle, #ececef);
+}
+
+.wizard-step-row.is-done:not(.is-last)::before {
+  background: var(--border-accent-green, #86efac);
+}
+
+.wizard-step-marker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--surface-raised, #f4f4f5);
+  color: var(--text-default-tertiary, #a1a1aa);
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.wizard-step-row.is-active .wizard-step-marker {
+  background: var(--surface-accent-blue-subtle, #eff6ff);
+  color: var(--text-accent-blue, #2563eb);
+  box-shadow: 0 0 0 1px var(--border-accent-blue, #2563eb) inset;
+}
+
+.wizard-step-row.is-done .wizard-step-marker {
+  background: var(--surface-accent-green-subtle, #f0fdf4);
+  color: var(--icon-accent-green, #16a34a);
+}
+
+.wizard-step-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.wizard-step-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.wizard-step-row.is-pending .wizard-step-title {
+  color: var(--text-default-tertiary, #a1a1aa);
+}
+
+.wizard-step-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-default-tertiary, #a1a1aa);
+}
+
+.wizard-step-content {
+  margin-top: var(--spacing-8, 8px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-8, 8px);
+  width: 100%;
+}
+
+.wizard-validation {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-8, 8px);
+  width: 100%;
+}
+
+.wizard-validation-line {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-4, 4px);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-accent-green, #16a34a);
+}
+
+.wizard-done {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-8, 8px);
+  width: 100%;
+}
+
+/* Reference-style dropzone: centered icon + CTA + supported-files hint. */
+.wizard-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-8, 8px);
+  width: 100%;
+  padding: var(--spacing-24, 24px);
+  border: 1px dashed var(--border-gray-default, #d4d4d8);
+  border-radius: var(--radius-8, 8px);
+  color: var(--text-default-secondary, #5f5f66);
+  text-align: center;
+}
+
+/* The SDK CTA keeps its own (nested) dashed zone — flatten it inside ours. */
+.wizard-dropzone .fds-upload-cta,
+.wizard-dropzone .fds-upload-cta__root {
+  border: none;
+  background: transparent;
+  width: 100%;
+  justify-content: center;
+  padding: 0;
+}
+
+.wizard-dropzone-hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-default-tertiary, #a1a1aa);
+}
+
+.wizard-review-head {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-8, 8px);
+}
+
+.wizard-summary-list {
+  margin: 0;
+  padding-left: var(--spacing-20, 20px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4, 4px);
+  font-size: 13px;
+}
+
+.wizard-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-8, 8px);
+}
+
+.wizard-preview-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.wizard-preview-table th,
+.wizard-preview-table td {
+  padding: var(--spacing-4, 4px) var(--spacing-8, 8px);
+  border-bottom: 1px solid var(--border-gray-subtle, #e4e4e7);
+  text-align: left;
+}
+
+.wizard-preview-table th {
+  color: var(--text-default-secondary, #5f5f66);
+  font-weight: 600;
+  font-size: 11px;
+}
