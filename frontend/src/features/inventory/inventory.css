@@ -192,14 +192,20 @@
   gap: var(--spacing-8, 8px);
 }
 
-/* Pill fields: labels visually hidden (kept for accessibility), rounded
-   triggers with icon + value like the reference design. */
+/* Pill fields keep the rounded icon + value trigger; each field shows its
+   name as a small header above the control (user request 2026-08-10). */
 .filter-toolbar .fds-field-header {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
+  margin-bottom: 4px;
+}
+
+.filter-toolbar .fds-field-header,
+.filter-toolbar .fds-field-header * {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 14px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-default-tertiary, #a1a1aa);
   white-space: nowrap;
 }
 
@@ -623,6 +629,240 @@
   color: var(--text-default-tertiary, #a1a1aa);
 }
 
+/* ── Modern pill segmented toggle (Minutes | Hours, slot picker) ────── */
+
+.pill-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--surface-raised, #f1f2f4);
+  border: 1px solid var(--border-gray-subtle, #e4e4e7);
+}
+
+.pill-toggle-option {
+  border: none;
+  background: none;
+  padding: 6px 16px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-default-secondary, #5f5f66);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+}
+
+.pill-toggle-option:hover {
+  color: var(--text-default-primary, #18181b);
+}
+
+.pill-toggle-option.is-active {
+  background: var(--surface-default, #fff);
+  color: var(--text-accent-blue, #1d4ed8);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.12), 0 0 0 1px rgba(16, 24, 40, 0.04);
+}
+
+/* ── Top page loader: slim animated bar while devices load ──────────── */
+
+.page-loader {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 1200;
+  overflow: hidden;
+  background: var(--surface-accent-blue-subtle, #e5edff);
+}
+
+.page-loader-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 38%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2563eb, #7c3aed 60%, #2563eb);
+  animation: page-loader-slide 1.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes page-loader-slide {
+  0% {
+    left: -40%;
+  }
+  100% {
+    left: 105%;
+  }
+}
+
+/* ── Sync progress: label + determinate bar with percentage ─────────── */
+
+.sync-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 200px;
+}
+
+.sync-progress-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-accent-blue, #1d4ed8);
+  white-space: nowrap;
+}
+
+.sync-progress-track {
+  position: relative;
+  display: block;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--surface-accent-blue-subtle, #e5edff);
+  overflow: hidden;
+}
+
+.sync-progress-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2563eb, #4f8bff);
+  transition: width 240ms ease;
+}
+
+.sync-progress-track.is-indeterminate .sync-progress-fill {
+  width: 38%;
+  animation: page-loader-slide 1.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* Trigger-sync error indicator doubles as a retry button. */
+.sync-status-button {
+  border: none;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+}
+
+/* ── Sync status chips (design-sdk semantic token tints) ─────────────── */
+
+.sync-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.sync-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.sync-chip--error {
+  background: var(--background-error-secondary, #fef3f2);
+  border-color: var(--border-error-default, #fda29b);
+  color: var(--text-error-default, #b42318);
+}
+
+.sync-chip--warning {
+  background: var(--background-warning-secondary, #fffaeb);
+  border-color: var(--border-warning-default, #fec84b);
+  color: var(--text-warning-default, #b54708);
+}
+
+.sync-chip--positive {
+  background: var(--background-positive-secondary, #ecfdf3);
+  border-color: var(--border-positive-default, #6ce9a6);
+  color: var(--text-positive-default, #067647);
+}
+
+/* Clickable chips (error / warning open the issues panel; pending syncs). */
+.sync-status-button .sync-chip {
+  transition: filter 120ms ease;
+}
+
+.sync-status-button:hover .sync-chip {
+  filter: brightness(0.97);
+}
+
+/* ── Sync issues panel (one warning per line, slot prefix bolded) ────── */
+
+.sync-issues-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.sync-issues-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  width: 420px;
+  max-width: min(420px, calc(100vw - 32px));
+  background: var(--color-surface-primary, #fff);
+  border: 1px solid var(--color-border-secondary, #e2e5ea);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(16, 24, 40, 0.14);
+  overflow: hidden;
+}
+
+.sync-issues-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--color-border-secondary, #e2e5ea);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary, #5a6272);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.sync-issues-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.sync-issues-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 14px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.sync-issues-row + .sync-issues-row {
+  border-top: 1px solid var(--color-border-secondary, #eef0f4);
+}
+
+.sync-issues-slot {
+  font-weight: 600;
+  color: var(--color-text-primary, #1d2433);
+}
+
+.sync-issues-detail {
+  color: var(--color-text-secondary, #5a6272);
+  overflow-wrap: anywhere;
+}
+
 /* ── Bulk escalation chain builder ──────────────────────────────────── */
 
 .bulk-escalation {
@@ -704,6 +944,47 @@
 
 .buffer-row > :first-child {
   flex: 1;
+}
+
+/* Derived occurrence readout under the duration input (not editable). */
+.occ-hint {
+  margin: -8px 0 0;
+  font-size: 12px;
+  color: var(--text-default-tertiary, #a1a1aa);
+}
+
+/* Chrome-tab style switcher (Contacts | Groups) inside the picker. */
+.picker-tabs {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--border-gray-subtle, #e4e4e7);
+}
+
+.picker-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  margin-bottom: -1px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  background: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-default-secondary, #5f5f66);
+  cursor: pointer;
+}
+
+.picker-tab:hover {
+  background: var(--surface-raised, #f4f4f5);
+}
+
+.picker-tab.is-active {
+  background: var(--surface-default, #fff);
+  border-color: var(--border-gray-subtle, #e4e4e7);
+  border-bottom: 1px solid var(--surface-default, #fff);
+  color: var(--text-accent-blue, #1d4ed8);
 }
 
 .recipient-picker {

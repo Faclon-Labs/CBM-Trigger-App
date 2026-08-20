@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react'
+import { ArrowUpDown, ArrowUp, ArrowDown, Filter } from 'lucide-react'
 import { ActionListItem } from '@faclon-labs/design-sdk/ActionListItem'
 import { Modal, ModalHeader, ModalBody, ModalFooter } from '@faclon-labs/design-sdk/Modal'
 import { Button } from '@faclon-labs/design-sdk/Button'
@@ -7,13 +7,14 @@ import { Checkbox } from '@faclon-labs/design-sdk/Checkbox'
 import { CBM_CONFIG, type CbmSensorKey } from '../../config/cbm'
 import type { DeviceInventoryRow } from '../../services/cbmParser'
 import type {
+  BaseNotification,
   CbmAlertConfig,
   EscalationLevel,
   SensorAlertEntry,
   ThresholdOverride,
 } from '../../services/alertConfig'
 import type { Contact } from '../../services/contacts'
-import type { InventoryFilters, } from '../../hooks/useInventoryFilters'
+import type { InventoryFilters, LimitValue } from '../../hooks/useInventoryFilters'
 import { UNKNOWN_BUCKET } from '../../hooks/useInventoryFilters'
 import type { RowSelection } from '../../hooks/useRowSelection'
 import { HeaderFilter } from './HeaderFilter'
@@ -21,7 +22,9 @@ import { DeviceCell } from './DeviceCell'
 import { ThresholdCells } from './ThresholdCell'
 import { StatusCell } from './StatusCell'
 import { EscalationCell } from './EscalationCell'
+import { BaseCell } from './BaseCell'
 import { EscalationPopover, type EscalationPopoverTarget } from './EscalationPopover'
+import { BasePopover, type BasePopoverTarget } from './BasePopover'
 import { ThresholdPanel, type ThresholdPanelTarget } from './ThresholdPanel'
 import { isConfiguredLevel, rowIssues } from './validation'
 
@@ -30,6 +33,11 @@ export type SortDir = 'asc' | 'desc'
 interface InventoryTableProps {
   rows: DeviceInventoryRow[]
   filters: InventoryFilters
+  /** Distinct effective limit values for the current sensor (dropdowns). */
+  limitOptions: { warning: LimitValue[]; critical: LimitValue[] }
+  /** Toggle one value in a limit column's Excel-style filter. */
+  onToggleLimitFilter: (bound: 'warning' | 'critical', value: LimitValue) => void
+  onClearLimitFilter: (bound: 'warning' | 'critical') => void
   selection: RowSelection
   /** Select-all reflects the CURRENT PAGE rows. */
   pageAllSelected: boolean
@@ -41,6 +49,8 @@ interface InventoryTableProps {
   alertConfig: CbmAlertConfig
   getAlertEntry: (devID: string, sensor: CbmSensorKey) => SensorAlertEntry
   onToggleEnabled: (devID: string, sensor: CbmSensorKey, enabled: boolean) => void
+  /** Base notification (recipients + occurrence value); null removes it. */
+  onSetBase: (devID: string, sensor: CbmSensorKey, base: BaseNotification | null) => void
   onSetEscalation: (
     devID: string,
     sensor: CbmSensorKey,
@@ -72,6 +82,9 @@ interface InventoryTableProps {
 export function InventoryTable({
   rows,
   filters,
+  limitOptions,
+  onToggleLimitFilter,
+  onClearLimitFilter,
   selection,
   pageAllSelected,
   pageIndeterminate,
@@ -82,6 +95,7 @@ export function InventoryTable({
   alertConfig,
   getAlertEntry,
   onToggleEnabled,
+  onSetBase,
   onSetEscalation,
   onSetThresholdOverride,
   onTruncateEscalations,
@@ -93,15 +107,29 @@ export function InventoryTable({
 }: InventoryTableProps) {
   const sensorConfig = CBM_CONFIG.sensors[filters.sensor]
   const [popoverTarget, setPopoverTarget] = useState<EscalationPopoverTarget | null>(null)
+  const [baseTarget, setBaseTarget] = useState<BasePopoverTarget | null>(null)
   const [thresholdTarget, setThresholdTarget] = useState<ThresholdPanelTarget | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<{ level: number; affected: number } | null>(
     null,
   )
 
+  const openBase = (row: DeviceInventoryRow) => {
+    const entry = getAlertEntry(row.devID, filters.sensor)
+    setThresholdTarget(null)
+    setPopoverTarget(null)
+    setBaseTarget({
+      devID: row.devID,
+      devName: row.devName,
+      sensorLabel: sensorConfig.label,
+      current: entry.base ?? null,
+    })
+  }
+
   const openEscalation = (row: DeviceInventoryRow, level: number) => {
     const entry = getAlertEntry(row.devID, filters.sensor)
     const current = entry.escalations[level]
     setThresholdTarget(null)
+    setBaseTarget(null)
     setPopoverTarget({
       devID: row.devID,
       devName: row.devName,
@@ -140,6 +168,38 @@ export function InventoryTable({
 
   const SortIcon = sortDir === 'asc' ? ArrowUp : sortDir === 'desc' ? ArrowDown : ArrowUpDown
 
+  /** Excel-style value filter for one limit column's sub-header. */
+  const limitHeader = (bound: 'warning' | 'critical', label: string) => {
+    const selected = bound === 'warning' ? filters.warningLimits : filters.criticalLimits
+    const options = limitOptions[bound]
+    const unit = sensorConfig.defaultUnit
+    return (
+      <th className="col-limit-sub" data-testid={`limit-header-${bound}`}>
+        <span className="header-with-filter">
+          {label}
+          <HeaderFilter
+            icon={<Filter size={12} />}
+            isActive={selected.length > 0}
+            menuLabel={`Filter ${label.toLowerCase()} limits`}
+          >
+            {options.map((value) => (
+              <ActionListItem
+                key={value ?? 'none'}
+                selectionType="Multiple"
+                title={value == null ? 'No limit' : `${value} ${unit}`}
+                isSelected={selected.includes(value)}
+                onClick={() => onToggleLimitFilter(bound, value)}
+              />
+            ))}
+            {selected.length > 0 && (
+              <ActionListItem title="Clear filter" onClick={() => onClearLimitFilter(bound)} />
+            )}
+          </HeaderFilter>
+        </span>
+      </th>
+    )
+  }
+
   return (
     <div className="inventory-table-scroll">
       <table className="inventory-table" data-testid="inventory-table">
@@ -171,13 +231,16 @@ export function InventoryTable({
             <th rowSpan={2} className="col-status">
               Status
             </th>
+            <th rowSpan={2} className="col-base">
+              Base Limit
+            </th>
             <th colSpan={escalationColumns} className="col-escalation-group">
               Escalation Levels
             </th>
           </tr>
           <tr>
-            <th className="col-limit-sub">Warning</th>
-            <th className="col-limit-sub">Critical</th>
+            {limitHeader('warning', 'Warning')}
+            {limitHeader('critical', 'Critical')}
             {Array.from({ length: escalationColumns }, (_, i) => (
               <th key={i} className="col-escalation">
                 <span className="header-with-filter">
@@ -228,6 +291,11 @@ export function InventoryTable({
                   deviceLabel={`${row.devName} ${sensorConfig.label}`}
                   onToggle={(enabled) => onToggleEnabled(row.devID, filters.sensor, enabled)}
                 />
+                <BaseCell
+                  base={entry.base}
+                  contacts={contacts}
+                  onOpen={() => openBase(row)}
+                />
                 {Array.from({ length: escalationColumns }, (_, level) => (
                   <EscalationCell
                     key={level}
@@ -243,6 +311,20 @@ export function InventoryTable({
           })}
         </tbody>
       </table>
+
+      <BasePopover
+        target={baseTarget}
+        contacts={contacts}
+        onClose={() => setBaseTarget(null)}
+        onSave={(base) => {
+          if (baseTarget) onSetBase(baseTarget.devID, filters.sensor, base)
+          setBaseTarget(null)
+        }}
+        onRemove={() => {
+          if (baseTarget) onSetBase(baseTarget.devID, filters.sensor, null)
+          setBaseTarget(null)
+        }}
+      />
 
       <EscalationPopover
         target={popoverTarget}

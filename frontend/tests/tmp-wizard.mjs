@@ -18,7 +18,7 @@ await page.getByTestId('inventory-table').waitFor({ timeout: 10000 })
 await page.waitForTimeout(800)
 
 // Header has NO standalone template/export icons anymore
-check('no template icon in header', (await page.locator('.page-header button').count()) === 2)
+check('header has only Bulk Upload (Refresh removed for the top loader)', (await page.locator('.page-header button').count()) === 1)
 
 // Add an (unconfigured) 2nd escalation column via the header kebab — the
 // downloaded template must include its columns too.
@@ -58,14 +58,17 @@ check(
     headers[2] === 'Warning Limit' &&
     headers[3] === 'Critical Limit' &&
     headers[4] === 'Status' &&
-    headers[5] === '1st Escalation Duration (min/hr)' &&
-    headers[6] === '1st Escalation Recipients',
+    headers[5] === 'Base Duration (min/hr)' &&
+    headers[6] === 'Base Recipients' &&
+    headers[7] === 'Base Occurrence Value' &&
+    headers[8] === '1st Escalation Duration (min/hr)' &&
+    headers[9] === '1st Escalation Recipients',
   JSON.stringify(headers),
 )
 check(
   'added-but-unconfigured column included',
-  headers[7] === '2nd Escalation Duration (min/hr)' && headers[8] === '2nd Escalation Recipients',
-  JSON.stringify(headers.slice(7)),
+  headers[10] === '2nd Escalation Duration (min/hr)' && headers[11] === '2nd Escalation Recipients',
+  JSON.stringify(headers.slice(10)),
 )
 check('template filter-scoped (2 data rows)', ws.rowCount === 3, `rowCount=${ws.rowCount}`)
 check('header row bold', headerRow.getCell(1).font?.bold === true)
@@ -78,18 +81,27 @@ check('sensor value capitalized', ws.getRow(2).getCell(2).value === 'Velocity', 
 check('sheet protection enabled', ws.sheetProtection?.sheet === true, JSON.stringify(ws.sheetProtection))
 const identityLocked = ws.getRow(2).getCell(1).protection?.locked !== false
 const statusUnlocked = ws.getRow(2).getCell(5).protection?.locked === false
-const escalationUnlocked = ws.getRow(2).getCell(6).protection?.locked === false
+const baseUnlocked =
+  ws.getRow(2).getCell(6).protection?.locked === false &&
+  ws.getRow(2).getCell(7).protection?.locked === false
+const baseOccLocked = ws.getRow(2).getCell(8).protection?.locked !== false
+const escalationUnlocked = ws.getRow(2).getCell(9).protection?.locked === false
 check('identity/limit columns locked', identityLocked)
-check('status + escalation columns editable', statusUnlocked && escalationUnlocked)
+check('status + base + escalation columns editable', statusUnlocked && baseUnlocked && escalationUnlocked)
+check('derived Base Occurrence Value column LOCKED', baseOccLocked)
 
 // ── Fill it in (new header names, min/hr durations) and upload ───────
 const XLSX = await import('xlsx')
 const book = XLSX.read(readFileSync(templatePath))
 const records = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { defval: '' })
 records[0].Status = 'enabled'
+// Explicit base columns must WIN over the L1 seed for this device…
+records[0]['Base Duration (min/hr)'] = '5min'
+records[0]['Base Recipients'] = 'rahul@iosense.io'
 records[0]['1st Escalation Duration (min/hr)'] = '45min'
 records[0]['1st Escalation Recipients'] = 'vijay@iosense.io; devi@iosense.io'
 records[1].Status = 'enabled'
+// …while empty base cells on this one fall back to L1 seeding (occ 100).
 records[1]['1st Escalation Duration (min/hr)'] = '2hr'
 records[1]['1st Escalation Recipients'] = 'rahul@iosense.io'
 records.push({
@@ -114,6 +126,7 @@ check('ghost skipped', summaryText?.includes('Ghost Device') === true && summary
 const wizardText = await page.locator('.wizard').textContent()
 check('preview shows 45min + 2hr', wizardText?.includes('45min') === true && wizardText?.includes('2hr') === true)
 check('preview shows recipient name', wizardText?.includes('Vijay Chintala') === true)
+check('preview shows explicit base 5min', wizardText?.includes('5min') === true, wizardText?.slice(0, 400) ?? '')
 
 // Apply → done → table reflects it
 await page.getByRole('button', { name: /^Apply 2 devices$/ }).click()
@@ -123,6 +136,10 @@ const row1 = await page.locator('tbody tr:first-child').textContent()
 check('table shows 45min escalation', row1?.includes('45min') === true && row1?.includes('Vijay') === true, row1 ?? '')
 const row2 = await page.locator('tbody tr:nth-child(2)').textContent()
 check('table shows 2hr escalation', row2?.includes('2hr') === true, row2 ?? '')
+const base1 = await page.locator('tbody tr:first-child .col-base .esc-card').textContent()
+check('explicit base applied (5min Rahul)', base1?.includes('5min') === true && base1?.includes('Rahul') === true, base1 ?? '')
+const base2 = await page.locator('tbody tr:nth-child(2) .col-base .esc-card').textContent()
+check('empty base cells seed from L1 (30min Rahul)', base2?.includes('30min') === true && base2?.includes('Rahul') === true, base2 ?? '')
 
 console.log('console errors:', JSON.stringify(errors))
 await browser.close()

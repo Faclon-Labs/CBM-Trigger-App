@@ -103,5 +103,12 @@ export async function fetchDevicesByIds(devIDs: string[]): Promise<RawDevice[]> 
   }
   const results = await Promise.all(chunks.map((ids) => findDevices({ devID: ids })))
   const wanted = new Set(unique)
-  return results.flat().filter((d) => wanted.has(d.devID))
+  // Dedupe across chunks: partial-match means one chunk's response can
+  // contain another chunk's device (e.g. "FLVM_B100" also matches
+  // "FLVM_B1000"), which would duplicate rows at bulk scale.
+  const byId = new Map<string, RawDevice>()
+  for (const device of results.flat()) {
+    if (wanted.has(device.devID) && !byId.has(device.devID)) byId.set(device.devID, device)
+  }
+  return [...byId.values()]
 }

@@ -2,7 +2,7 @@ import { Plus, User } from 'lucide-react'
 import type { EscalationLevel } from '../../services/alertConfig'
 import { contactNameByEmail, type Contact } from '../../services/contacts'
 import { isConfiguredLevel } from './validation'
-import { formatBuffer } from './format'
+import { formatLevelTime } from './format'
 
 interface EscalationCellProps {
   level: number
@@ -25,7 +25,7 @@ export function EscalationCell({ level, escalation, contacts, hasNext, onOpen }:
         <button type="button" className="esc-card" onClick={onOpen}>
           <span className="esc-card-top">
             <span className="esc-level">L{level + 1}</span>
-            <span className="esc-buffer">{formatBuffer(escalation.afterMinutes)}</span>
+            <span className="esc-buffer">{formatLevelTime(escalation)}</span>
           </span>
           <span className="esc-recipient">
             <User size={12} aria-hidden="true" />

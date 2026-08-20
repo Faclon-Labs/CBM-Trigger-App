@@ -24,7 +24,7 @@ await page.waitForTimeout(800)
 
 const row = (name) => page.locator('tbody tr', { hasText: name })
 // Open an unconfigured row's LAST escalation cell — panel sits fixed right-center
-const lastCell = row('Feed Pump A1812').locator('.esc-card').last()
+const lastCell = row('Feed Pump A1812').locator('.col-escalation .esc-card').last()
 await lastCell.click()
 const popover = page.locator('.escalation-popover')
 await popover.waitFor()
@@ -40,16 +40,16 @@ await page.keyboard.press('Escape')
 check('escape closes', !(await popover.isVisible()))
 
 // A different cell opens the panel at the SAME position
-await row('Cooling Fan A1810').locator('.esc-card').first().click()
+await row('Cooling Fan A1810').locator('.col-escalation .esc-card').first().click()
 await popover.waitFor()
 const box2 = await popover.boundingBox()
 check('same position for any cell', Math.abs(box2.x - box1.x) < 2, JSON.stringify(box2))
 await page.keyboard.press('Escape')
 
 // Edit existing escalation: open the configured device's level 1 (25min)
-await row('Cooling Fan A1810').locator('.esc-card').first().click()
+await row('Cooling Fan A1810').locator('.col-escalation .esc-card').first().click()
 await popover.waitFor()
-const amount = await popover.locator('input[type="number"]').inputValue()
+const amount = await popover.locator('.buffer-row input').inputValue()
 check('prefilled buffer', amount === '25', amount)
 const removeVisible = await popover.getByRole('button', { name: 'Remove level' }).isVisible()
 check('remove level offered for configured', removeVisible)
@@ -57,7 +57,7 @@ check('remove level offered for configured', removeVisible)
 // Recipient picker is a scrollable checklist with all contacts
 const list = popover.getByTestId('recipient-list')
 check('recipient checklist rendered', await list.isVisible())
-check('checklist shows all contacts', (await list.locator('.recipient-row').count()) === 3)
+check('checklist shows all contacts (incl. group-only)', (await list.locator('.recipient-row').count()) === 4)
 const vijayChecked = await list
   .locator('.recipient-row', { hasText: 'Vijay Chintala' })
   .locator('input')
@@ -65,7 +65,7 @@ const vijayChecked = await list
 check('existing recipient pre-checked', vijayChecked)
 
 // Change to 2 hours and add a second recipient via the list row
-await popover.locator('input[type="number"]').fill('2')
+await popover.locator('.buffer-row input').fill('2')
 await popover.getByRole('button', { name: 'Hours' }).click()
 await list.locator('.recipient-row', { hasText: 'Rahul Sharma' }).click()
 const rahulChecked = await list
@@ -75,11 +75,11 @@ const rahulChecked = await list
 check('row click checks recipient', rahulChecked)
 await popover.getByRole('button', { name: 'Save' }).click()
 await page.waitForTimeout(400)
-const cellText = await row('Cooling Fan A1810').locator('.esc-card').first().textContent()
+const cellText = await row('Cooling Fan A1810').locator('.col-escalation .esc-card').first().textContent()
 check('cell shows 2hr + Vijay +1', cellText?.includes('2hr') === true && cellText?.includes('+1') === true, cellText ?? '')
 
 // Outside click closes without saving
-await row('Cooling Fan A1810').locator('.esc-card').first().click()
+await row('Cooling Fan A1810').locator('.col-escalation .esc-card').first().click()
 await popover.waitFor()
 await page.locator('.page-title').click()
 check('outside click closes', !(await popover.isVisible()))

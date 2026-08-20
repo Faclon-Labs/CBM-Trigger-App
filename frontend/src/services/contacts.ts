@@ -3,22 +3,41 @@ import { api } from './iosense/api'
 /**
  * Account contacts for the recipient picker. CUSTOM endpoint (user-provided
  * spec, not in the MCP registry): GET /account/contact.
+ *
+ * The trigger engine (POST /account/notifexp) wants FULL platform contact
+ * objects in selectedContacts, so the raw document is retained on each
+ * Contact — the picker keeps using the flattened id/name/email fields.
  */
+export interface ContactMobile {
+  _id?: string
+  number?: string
+  internationalNumber?: string
+  dialCode?: string
+  countryCode?: string
+  e164Number?: string
+  name?: string
+}
+
+/** Raw platform contact document, kept verbatim for trigger payloads. */
+export interface PlatformContact {
+  _id: string
+  name?: { first?: string; last?: string }
+  emails?: string[]
+  mobiles?: ContactMobile[]
+  whatsapp?: unknown[]
+  calls?: unknown[]
+}
+
 export interface Contact {
   id: string
   name: string
   email: string
-}
-
-interface RawContact {
-  _id: string
-  name?: { first?: string; last?: string }
-  emails?: string[]
+  raw: PlatformContact
 }
 
 interface ContactsResponse {
   success: boolean
-  data: RawContact[]
+  data: PlatformContact[]
 }
 
 let cache: Contact[] | null = null
@@ -34,6 +53,7 @@ export async function fetchContacts(): Promise<Contact[]> {
       id: raw._id,
       name: [raw.name?.first, raw.name?.last].filter(Boolean).join(' ').trim() || (raw.emails?.[0] ?? ''),
       email: raw.emails?.[0] ?? '',
+      raw,
     }))
     .filter((c) => c.email)
   return cache
@@ -42,5 +62,12 @@ export async function fetchContacts(): Promise<Contact[]> {
 /** Display helper: resolve a stored recipient email to the contact's name. */
 export function contactNameByEmail(contacts: Contact[], email: string | undefined): string {
   if (!email) return ''
-  return contacts.find((c) => c.email.toLowerCase() === email.toLowerCase())?.name ?? email
+  return contactByEmail(contacts, email)?.name ?? email
+}
+
+/** Resolve a stored recipient email to the full contact (case-insensitive). */
+export function contactByEmail(contacts: Contact[], email: string | undefined): Contact | undefined {
+  if (!email) return undefined
+  const needle = email.toLowerCase()
+  return contacts.find((c) => c.email.toLowerCase() === needle)
 }

@@ -16,8 +16,11 @@
  *   for threshold reads): Velocity D35/D37/D131, Acceleration D39/D129/D137,
  *   Noise D136, Temperature D127.
  *
- * Remaining PLACEHOLDER: trigger severity/status codes — inspect an
- * existing trigger on the account when Phase 3 (trigger writes) starts.
+ * Trigger severity codes (2026-08-07, user-confirmed): severities map to
+ * ENMS event categories resolved AT RUNTIME by exact name — category ids
+ * differ per account, the names are fixed: "<eventCategoryBase> <code>",
+ * e.g. "Velocity Warning", "Aceleration Critical" (single-c "Aceleration"
+ * IS the exact platform spelling — do not correct it).
  */
 
 export const PLACEHOLDER = '__PLACEHOLDER__'
@@ -37,6 +40,14 @@ export interface CbmSensorMapping {
   defaultUnit: string
   /** propertyName in device metadata properties[] holding the limits. */
   thresholdPropertyKey: string
+  /**
+   * First word of the ENMS event-category names for this sensor's triggers
+   * ("<eventCategoryBase> Warning|Critical"). Fixed across accounts; the ids
+   * are resolved at runtime via getAllEventCategory.
+   */
+  eventCategoryBase: string
+  /** Alternate spellings seen across accounts (matched case-insensitively). */
+  eventCategoryAliases?: string[]
 }
 
 /**
@@ -65,12 +76,23 @@ export interface CbmConfig {
   sensors: Record<CbmSensorKey, CbmSensorMapping>
   assets: CbmAssetConfig
   assetTypeRules: CbmAssetTypeRule[]
-  /** Trigger severity/status codes. PLACEHOLDER — Phase 3 concern. */
+  /**
+   * Trigger severities. `code` is the suffix of the ENMS event-category name
+   * ("<eventCategoryBase> <code>") used to resolve eventTags ids at runtime.
+   */
   severity: Record<
     CbmLevel,
-    { code: string | number; label: string; badgeColor: 'Notice' | 'Negative' }
+    { code: string; label: string; badgeColor: 'Notice' | 'Negative' }
   >
 }
+
+/**
+ * Data polling frequency (user-confirmed 2026-08-10): one datapoint every
+ * 10 seconds. Trigger occurrence values are DERIVED from breach durations
+ * with this: occValue = durationSeconds / pollIntervalSeconds
+ * (30 min → 180 occurrences).
+ */
+export const POLL_INTERVAL_SECONDS = 10
 
 export const CBM_CONFIG: CbmConfig = {
   sensorOrder: ['velocity', 'acceleration', 'noise', 'temperature'],
@@ -81,6 +103,7 @@ export const CBM_CONFIG: CbmConfig = {
       sensorIds: ['D35', 'D37', 'D131'],
       defaultUnit: 'mm/s',
       thresholdPropertyKey: 'Velocity',
+      eventCategoryBase: 'Velocity',
     },
     acceleration: {
       key: 'acceleration',
@@ -88,6 +111,10 @@ export const CBM_CONFIG: CbmConfig = {
       sensorIds: ['D39', 'D129', 'D137'],
       defaultUnit: 'g',
       thresholdPropertyKey: 'Acceleration',
+      // Single-c "Aceleration" is the user-confirmed platform spelling, but
+      // accounts differ — the standard spelling is accepted as an alias.
+      eventCategoryBase: 'Aceleration',
+      eventCategoryAliases: ['Acceleration'],
     },
     noise: {
       key: 'noise',
@@ -95,6 +122,7 @@ export const CBM_CONFIG: CbmConfig = {
       sensorIds: ['D136'],
       defaultUnit: 'dB',
       thresholdPropertyKey: 'Noise',
+      eventCategoryBase: 'Noise',
     },
     temperature: {
       key: 'temperature',
@@ -102,6 +130,7 @@ export const CBM_CONFIG: CbmConfig = {
       sensorIds: ['D127'],
       defaultUnit: '°C',
       thresholdPropertyKey: 'Temperature',
+      eventCategoryBase: 'Temperature',
     },
   },
   assets: {
@@ -114,9 +143,23 @@ export const CBM_CONFIG: CbmConfig = {
     { type: 'Mechanical', keywords: ['fan', 'pump', 'voith'] },
   ],
   severity: {
-    warning: { code: PLACEHOLDER, label: 'Warning', badgeColor: 'Notice' },
-    critical: { code: PLACEHOLDER, label: 'Critical', badgeColor: 'Negative' },
+    warning: { code: 'Warning', label: 'Warning', badgeColor: 'Notice' },
+    critical: { code: 'Critical', label: 'Critical', badgeColor: 'Negative' },
   },
+}
+
+/** ENMS event-category name for a sensor+severity ("Velocity Warning"). */
+export function eventCategoryName(sensor: CbmSensorKey, level: CbmLevel): string {
+  return `${CBM_CONFIG.sensors[sensor].eventCategoryBase} ${CBM_CONFIG.severity[level].code}`
+}
+
+/** All candidate category names (primary + alias spellings), in order. */
+export function eventCategoryNames(sensor: CbmSensorKey, level: CbmLevel): string[] {
+  const config = CBM_CONFIG.sensors[sensor]
+  const code = CBM_CONFIG.severity[level].code
+  return [config.eventCategoryBase, ...(config.eventCategoryAliases ?? [])].map(
+    (base) => `${base} ${code}`,
+  )
 }
 
 /** True once every discovery placeholder has been filled in. */
@@ -128,8 +171,8 @@ export function isCbmConfigComplete(config: CbmConfig = CBM_CONFIG): boolean {
 export function assertCbmConfigComplete(): void {
   if (import.meta.env.DEV && !isCbmConfigComplete()) {
     console.warn(
-      '[cbm] CBM_CONFIG still contains __PLACEHOLDER__ values (severity codes) — ' +
-        'fill them from an existing trigger before Phase 3 trigger writes.',
+      '[cbm] CBM_CONFIG still contains __PLACEHOLDER__ values — fill them ' +
+        'from the live account before relying on the affected feature.',
     )
   }
 }

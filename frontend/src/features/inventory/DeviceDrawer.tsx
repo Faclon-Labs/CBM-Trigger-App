@@ -7,8 +7,8 @@ import type { DeviceInventoryRow } from '../../services/cbmParser'
 import type { SensorAlertEntry } from '../../services/alertConfig'
 import { contactNameByEmail, type Contact } from '../../services/contacts'
 import { UNKNOWN_BUCKET } from '../../hooks/useInventoryFilters'
-import { hasEscalation, isConfiguredLevel, rowIssues } from './validation'
-import { formatBuffer } from './format'
+import { hasEscalation, isConfiguredBase, isConfiguredLevel, rowIssues } from './validation'
+import { formatLevelTime } from './format'
 
 interface DeviceDrawerProps {
   row: DeviceInventoryRow | null
@@ -39,7 +39,8 @@ function formatTimestamp(iso: string): string {
 export function DeviceDrawer({ row, sensor, contacts, getEntry, onCopy, onClose }: DeviceDrawerProps) {
   const sensorLabel = CBM_CONFIG.sensors[sensor].label
   const entryForCopy = row ? getEntry(row.devID, sensor) : null
-  const canCopy = entryForCopy != null && hasEscalation(entryForCopy)
+  const canCopy =
+    entryForCopy != null && (isConfiguredBase(entryForCopy.base) || hasEscalation(entryForCopy))
 
   return (
     <Drawer isOpen={row !== null} onDismiss={onClose} accessibilityLabel="Device details">
@@ -86,7 +87,8 @@ export function DeviceDrawer({ row, sensor, contacts, getEntry, onCopy, onClose 
                 {CBM_CONFIG.sensorOrder.map((key) => {
                   const entry = getEntry(row.devID, key)
                   const configured = entry.escalations.filter(isConfiguredLevel)
-                  if (!entry.enabled && configured.length === 0) return null
+                  const baseConfigured = isConfiguredBase(entry.base)
+                  if (!entry.enabled && configured.length === 0 && !baseConfigured) return null
                   const issues = rowIssues(row, entry, key)
                   return (
                     <div key={key} className="drawer-policy">
@@ -101,6 +103,17 @@ export function DeviceDrawer({ row, sensor, contacts, getEntry, onCopy, onClose 
                           <Badge size="Small" color="Notice" label={`${issues.length} issue${issues.length === 1 ? '' : 's'}`} />
                         )}
                       </div>
+                      {baseConfigured && entry.base && (
+                        <div className="drawer-chain-level drawer-chain-base">
+                          <span className="esc-level">Base</span>
+                          <span className="esc-buffer">{formatLevelTime(entry.base)}</span>
+                          <span className="drawer-chain-recipients">
+                            {entry.base.recipients
+                              .map((r) => contactNameByEmail(contacts, r))
+                              .join(', ')}
+                          </span>
+                        </div>
+                      )}
                       {configured.length === 0 ? (
                         <p className="drawer-policy-empty">No escalation levels configured.</p>
                       ) : (
@@ -109,7 +122,7 @@ export function DeviceDrawer({ row, sensor, contacts, getEntry, onCopy, onClose 
                             isConfiguredLevel(level) ? (
                               <li key={i} className="drawer-chain-level">
                                 <span className="esc-level">Level {i + 1}</span>
-                                <span className="esc-buffer">{formatBuffer(level.afterMinutes)}</span>
+                                <span className="esc-buffer">{formatLevelTime(level)}</span>
                                 <span className="drawer-chain-recipients">
                                   {level.recipients
                                     .map((r) => contactNameByEmail(contacts, r))
@@ -130,7 +143,11 @@ export function DeviceDrawer({ row, sensor, contacts, getEntry, onCopy, onClose 
                 })}
                 {CBM_CONFIG.sensorOrder.every((key) => {
                   const entry = getEntry(row.devID, key)
-                  return !entry.enabled && entry.escalations.filter(isConfiguredLevel).length === 0
+                  return (
+                    !entry.enabled &&
+                    !isConfiguredBase(entry.base) &&
+                    entry.escalations.filter(isConfiguredLevel).length === 0
+                  )
                 }) && <p className="drawer-policy-empty">No alert policies configured yet.</p>}
               </section>
 

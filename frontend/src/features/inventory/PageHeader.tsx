@@ -1,17 +1,21 @@
-import { useEffect, useState } from 'react'
-import { History, RefreshCw, Upload } from 'lucide-react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { History, Trash2, Upload } from 'lucide-react'
 import { Button } from '@faclon-labs/design-sdk/Button'
+import { IconButton } from '@faclon-labs/design-sdk/IconButton'
 import { Spinner } from '@faclon-labs/design-sdk/Spinner'
 import { Indicator } from '@faclon-labs/design-sdk/Indicator'
 import { Tooltip } from '@faclon-labs/design-sdk/Tooltip'
 import type { AlertSaveState } from '../../hooks/useAlertConfig'
+import { getSyncState, subscribeSyncState } from '../../services/triggerSync'
 
 interface PageHeaderProps {
   saveState: AlertSaveState
   lastSavedAt: number | null
-  isRefreshing: boolean
-  onRefresh: () => void
+  onRetrySync: () => void
   onOpenImport: () => void
+  /** Tracked engine triggers (0 hides the purge action). */
+  syncedTriggerCount: number
+  onPurgeTriggers: () => void
 }
 
 function relativeTime(timestamp: number, now: number): string {
@@ -43,6 +47,162 @@ function SaveStatus({ state, lastSavedAt }: { state: AlertSaveState; lastSavedAt
   return null
 }
 
+/** Status chip (design-sdk token tints): soft background, border, dot. */
+function SyncChip({ tone, label }: { tone: 'error' | 'warning' | 'positive'; label: string }) {
+  return (
+    <span className={`sync-chip sync-chip--${tone}`}>
+      <span className="sync-chip-dot" aria-hidden="true" />
+      {label}
+    </span>
+  )
+}
+
+/**
+ * Trigger-engine sync status (independent of config persistence). Errors
+ * and warnings open a per-issue panel (SyncIssuesDisclosure) on click;
+ * the pending state syncs directly on click.
+ * Subscribes to the sync store ITSELF so per-op progress ticks during a
+ * bulk run re-render only this tiny component, never the page/table.
+ */
+function TriggerSyncStatus({ onRetry }: { onRetry: () => void }) {
+  const state = useSyncExternalStore(subscribeSyncState, getSyncState)
+  if (state.status === 'idle') return null
+  if (state.status === 'syncing') {
+    const { done = 0, total = 0 } = state.progress ?? {}
+    const pct = total > 0 ? Math.round((done / total) * 100) : null
+    return (
+      <div className="sync-progress" data-testid="sync-progress">
+        <span className="sync-progress-label">
+          {pct == null ? 'Syncing triggers…' : `Syncing triggers ${done}/${total} · ${pct}%`}
+        </span>
+        <span className={`sync-progress-track${pct == null ? ' is-indeterminate' : ''}`}>
+          <span
+            className="sync-progress-fill"
+            style={pct == null ? undefined : { width: `${pct}%` }}
+          />
+        </span>
+      </div>
+    )
+  }
+  if (state.status === 'pending') {
+    // Detected on load (e.g. an interrupted bulk sync) — engine writes wait
+    // for this explicit click; the app never writes just from being opened.
+    return (
+      <button
+        type="button"
+        className="sync-status-button"
+        onClick={onRetry}
+        title="Apply the outstanding trigger updates"
+      >
+        <SyncChip
+          tone="warning"
+          label={`${state.pendingOps} trigger update${state.pendingOps === 1 ? '' : 's'} pending — Sync now`}
+        />
+      </button>
+    )
+  }
+  if (state.status === 'error') {
+    const label =
+      state.failedOps > 0
+        ? `${state.failedOps} trigger update${state.failedOps === 1 ? '' : 's'} failed`
+        : 'Trigger sync failed'
+    return (
+      <SyncIssuesDisclosure
+        tone="error"
+        label={label}
+        warnings={state.warnings}
+        onRetry={onRetry}
+      />
+    )
+  }
+  if (state.warnings.length > 0) {
+    return (
+      <SyncIssuesDisclosure
+        tone="warning"
+        label={`Triggers synced · ${state.warnings.length} warning${state.warnings.length === 1 ? '' : 's'}`}
+        warnings={state.warnings}
+      />
+    )
+  }
+  return <SyncChip tone="positive" label="Triggers synced" />
+}
+
+/**
+ * Sync issues live behind a click-to-open panel (a hover tooltip cannot
+ * hold dozens of run-on warnings): one issue per row, the device/slot
+ * prefix bolded, the full list scrollable. Errors keep a Retry action.
+ */
+function SyncIssuesDisclosure({
+  tone,
+  label,
+  warnings,
+  onRetry,
+}: {
+  tone: 'error' | 'warning'
+  label: string
+  warnings: string[]
+  onRetry?: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const close = (event: MouseEvent) => {
+      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', close)
+    return () => document.removeEventListener('mousedown', close)
+  }, [open])
+
+  return (
+    <div className="sync-issues-wrap" ref={wrapRef}>
+      <button
+        type="button"
+        className="sync-status-button"
+        onClick={() => setOpen((v) => !v)}
+        title={open ? undefined : 'Click for details'}
+        aria-expanded={open}
+        data-testid="sync-issues-toggle"
+      >
+        <SyncChip tone={tone} label={label} />
+      </button>
+      {open && (
+        <div className="sync-issues-panel" data-testid="sync-issues-panel" role="dialog" aria-label="Trigger sync issues">
+          <div className="sync-issues-head">
+            <span>
+              {warnings.length} issue{warnings.length === 1 ? '' : 's'}
+            </span>
+            {onRetry && (
+              <Button
+                size="Small"
+                label="Retry sync"
+                onClick={() => {
+                  setOpen(false)
+                  onRetry()
+                }}
+              />
+            )}
+          </div>
+          <ul className="sync-issues-list">
+            {warnings.map((warning, index) => {
+              // "{Device channel severity}: {what happened}" — bold the slot.
+              const splitAt = warning.indexOf(': ')
+              const slot = splitAt > 0 ? warning.slice(0, splitAt) : null
+              const detail = splitAt > 0 ? warning.slice(splitAt + 2) : warning
+              return (
+                <li key={index} className="sync-issues-row">
+                  {slot && <span className="sync-issues-slot">{slot}</span>}
+                  <span className="sync-issues-detail">{detail}</span>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      )}
+    </div>
+  )
+}
+
 /**
  * Page header: identity on the left, save status + grouped configuration
  * actions on the right.
@@ -50,9 +210,10 @@ function SaveStatus({ state, lastSavedAt }: { state: AlertSaveState; lastSavedAt
 export function PageHeader({
   saveState,
   lastSavedAt,
-  isRefreshing,
-  onRefresh,
+  onRetrySync,
   onOpenImport,
+  syncedTriggerCount,
+  onPurgeTriggers,
 }: PageHeaderProps) {
   return (
     <header className="page-header">
@@ -65,6 +226,7 @@ export function PageHeader({
         </div>
       <div className="page-header-actions">
         <SaveStatus state={saveState} lastSavedAt={lastSavedAt} />
+        <TriggerSyncStatus onRetry={onRetrySync} />
         <Tooltip bodyText="Changes save to the platform automatically" placement="Bottom">
           <span className="save-history-icon" aria-hidden="true">
             <History size={15} />
@@ -76,14 +238,22 @@ export function PageHeader({
           leadingIcon={<Upload size={16} />}
           onClick={onOpenImport}
         />
-        <Button
-          variant="Secondary"
-          size="Small"
-          label="Refresh"
-          leadingIcon={<RefreshCw size={16} />}
-          isLoading={isRefreshing}
-          onClick={onRefresh}
-        />
+        {syncedTriggerCount > 0 && (
+          <Tooltip
+            bodyText={`Delete all ${syncedTriggerCount} synced triggers from the platform (testing cleanup)`}
+            placement="Bottom"
+          >
+            <span data-testid="purge-triggers">
+              <IconButton
+                size="Small"
+                emphasis="Subtle"
+                icon={<Trash2 size={16} />}
+                accessibilityLabel="Delete all synced triggers"
+                onClick={onPurgeTriggers}
+              />
+            </span>
+          </Tooltip>
+        )}
       </div>
     </header>
   )

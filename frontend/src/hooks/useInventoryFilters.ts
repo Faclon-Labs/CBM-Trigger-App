@@ -1,11 +1,14 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { CBM_CONFIG, type CbmSensorKey } from '../config/cbm'
 import type { DeviceInventoryRow } from '../services/cbmParser'
 import type { SensorAlertEntry } from '../services/alertConfig'
-import { hasEscalation, rowIssues } from '../features/inventory/validation'
+import { effectiveThresholds, hasEscalation, rowIssues } from '../features/inventory/validation'
 
 export type ConfigStatusFilter = 'all' | 'configured' | 'unconfigured'
 export type EscalationStatusFilter = 'all' | 'complete' | 'missing'
+
+/** Distinct effective limit values; null = rows with no limit set. */
+export type LimitValue = number | null
 
 export interface InventoryFilters {
   areas: string[]
@@ -22,6 +25,9 @@ export interface InventoryFilters {
   /** complete = escalation chain with no gaps; missing = enabled but none. */
   escalationStatus: EscalationStatusFilter
   enabledOnly: boolean
+  /** Excel-style limit-column value filters (effective = override ?? meta). */
+  warningLimits: LimitValue[]
+  criticalLimits: LimitValue[]
 }
 
 const EMPTY_FILTERS: InventoryFilters = {
@@ -33,6 +39,8 @@ const EMPTY_FILTERS: InventoryFilters = {
   configStatus: 'all',
   escalationStatus: 'all',
   enabledOnly: false,
+  warningLimits: [],
+  criticalLimits: [],
 }
 
 export const UNKNOWN_BUCKET = 'Unknown'
@@ -58,6 +66,67 @@ export function useInventoryFilters(
 ) {
   const [filters, setFilters] = useState<InventoryFilters>(EMPTY_FILTERS)
 
+  // Limit values are sensor-specific — switching sensors resets them.
+  useEffect(() => {
+    setFilters((f) =>
+      f.warningLimits.length > 0 || f.criticalLimits.length > 0
+        ? { ...f, warningLimits: [], criticalLimits: [] }
+        : f,
+    )
+  }, [filters.sensor])
+
+  /**
+   * One row-matching predicate shared by the table and the dropdown option
+   * lists. `ignoreBound` drops that column's own value filter so its
+   * dropdown offers every value reachable under the OTHER active filters —
+   * Excel-style cascading (a warning selection narrows the critical list).
+   */
+  const rowMatches = useMemo(() => {
+    const terms = [...filters.searchTerms, filters.search]
+      .map((t) => t.trim().toLowerCase())
+      .filter(Boolean)
+    return (row: DeviceInventoryRow, ignoreBound?: 'warning' | 'critical'): boolean => {
+      if (filters.areas.length > 0 && !rowAreas(row).some((a) => filters.areas.includes(a)))
+        return false
+      if (filters.assetType && (row.assetType ?? UNKNOWN_BUCKET) !== filters.assetType)
+        return false
+      if (terms.some((term) => !matchesSearch(row, term))) return false
+
+      const warningActive = ignoreBound !== 'warning' && filters.warningLimits.length > 0
+      const criticalActive = ignoreBound !== 'critical' && filters.criticalLimits.length > 0
+      if (
+        filters.configStatus !== 'all' ||
+        filters.escalationStatus !== 'all' ||
+        filters.enabledOnly ||
+        warningActive ||
+        criticalActive
+      ) {
+        const entry = getEntry(row.devID, filters.sensor)
+        if (!matchesConfig(row, entry, filters)) return false
+        if (warningActive || criticalActive) {
+          const { pair } = effectiveThresholds(row, entry, filters.sensor)
+          if (warningActive && !filters.warningLimits.includes(pair.warning)) return false
+          if (criticalActive && !filters.criticalLimits.includes(pair.critical)) return false
+        }
+      }
+      return true
+    }
+  }, [filters, getEntry])
+
+  /** Distinct effective values per bound, cascaded by the other filters. */
+  const limitOptions = useMemo(() => {
+    const collect = (bound: 'warning' | 'critical'): LimitValue[] => {
+      const values = new Set<LimitValue>()
+      for (const row of rows) {
+        if (!rowMatches(row, bound)) continue
+        const entry = getEntry(row.devID, filters.sensor)
+        values.add(effectiveThresholds(row, entry, filters.sensor).pair[bound])
+      }
+      return [...values].sort((a, b) => (a == null ? 1 : b == null ? -1 : a - b))
+    }
+    return { warning: collect('warning'), critical: collect('critical') }
+  }, [rows, rowMatches, getEntry, filters.sensor])
+
   const areaOptions = useMemo(() => {
     const options = [...assetAreaOptions]
     if (rows.some((r) => r.areas.length === 0)) {
@@ -74,30 +143,7 @@ export function useInventoryFilters(
     return options
   }, [rows])
 
-  const filtered = useMemo(() => {
-    // Committed chips + the live input, AND-combined: each successive term
-    // narrows the previous result set.
-    const terms = [...filters.searchTerms, filters.search]
-      .map((t) => t.trim().toLowerCase())
-      .filter(Boolean)
-    return rows.filter((row) => {
-      if (filters.areas.length > 0 && !rowAreas(row).some((a) => filters.areas.includes(a)))
-        return false
-      if (filters.assetType && (row.assetType ?? UNKNOWN_BUCKET) !== filters.assetType)
-        return false
-      if (terms.some((term) => !matchesSearch(row, term))) return false
-
-      if (
-        filters.configStatus !== 'all' ||
-        filters.escalationStatus !== 'all' ||
-        filters.enabledOnly
-      ) {
-        const entry = getEntry(row.devID, filters.sensor)
-        if (!matchesConfig(row, entry, filters)) return false
-      }
-      return true
-    })
-  }, [rows, filters, getEntry])
+  const filtered = useMemo(() => rows.filter((row) => rowMatches(row)), [rows, rowMatches])
 
   const activeCount =
     filters.areas.length +
@@ -106,7 +152,9 @@ export function useInventoryFilters(
     (filters.search.trim() ? 1 : 0) +
     (filters.configStatus !== 'all' ? 1 : 0) +
     (filters.escalationStatus !== 'all' ? 1 : 0) +
-    (filters.enabledOnly ? 1 : 0)
+    (filters.enabledOnly ? 1 : 0) +
+    (filters.warningLimits.length > 0 ? 1 : 0) +
+    (filters.criticalLimits.length > 0 ? 1 : 0)
 
   return {
     filters,
@@ -115,6 +163,7 @@ export function useInventoryFilters(
     filtered,
     areaOptions,
     assetTypeOptions,
+    limitOptions,
     activeCount,
   }
 }

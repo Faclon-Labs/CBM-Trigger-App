@@ -12,7 +12,7 @@ import type { CbmAlertConfig } from '../../services/alertConfig'
 import type { BulkEntry } from '../../hooks/useAlertConfig'
 import { buildTemplate, parseUpload, type UploadResult } from '../../services/excel'
 import { contactNameByEmail, type Contact } from '../../services/contacts'
-import { formatBuffer } from './format'
+import { formatLevelTime } from './format'
 
 interface ImportWizardModalProps {
   isOpen: boolean
@@ -25,7 +25,7 @@ interface ImportWizardModalProps {
   contacts: Contact[]
   /** Escalation columns visible in the table (template mirrors them). */
   minLevels: number
-  onApply: (entries: BulkEntry[]) => void
+  onApply: (entries: (BulkEntry & { hasExplicitBase?: boolean })[]) => void
 }
 
 type WizardPhase = 'upload' | 'review' | 'done'
@@ -98,7 +98,14 @@ export function ImportWizardModal({
 
   const apply = () => {
     if (!result) return
-    onApply(result.rows.map(({ devID, sensor: s, entry }) => ({ devID, sensor: s, entry })))
+    onApply(
+      result.rows.map(({ devID, sensor: s, entry, hasExplicitBase }) => ({
+        devID,
+        sensor: s,
+        entry,
+        hasExplicitBase,
+      })),
+    )
     setAppliedCount(result.rows.length)
     setPhase('done')
   }
@@ -260,6 +267,7 @@ export function ImportWizardModal({
                     <tr>
                       <th>Device</th>
                       <th>Status</th>
+                      <th>Base</th>
                       <th>Escalations</th>
                     </tr>
                   </thead>
@@ -269,12 +277,19 @@ export function ImportWizardModal({
                         <td>{rowByID.get(devID)?.devName ?? devID}</td>
                         <td>{entry.enabled ? 'Enabled' : 'Disabled'}</td>
                         <td>
+                          {entry.base
+                            ? `${formatLevelTime(entry.base)} → ${entry.base.recipients
+                                .map((r) => contactNameByEmail(contacts, r))
+                                .join(', ')}`
+                            : '—'}
+                        </td>
+                        <td>
                           {entry.escalations.length === 0
                             ? '—'
                             : entry.escalations
                                 .map(
                                   (esc, i) =>
-                                    `L${i + 1} ${formatBuffer(esc.afterMinutes)} → ${esc.recipients
+                                    `L${i + 1} ${formatLevelTime(esc)} → ${esc.recipients
                                       .map((r) => contactNameByEmail(contacts, r))
                                       .join(', ')}`,
                                 )

@@ -1,9 +1,18 @@
 import { useState } from 'react'
-import type { EscalationLevel } from '../../services/alertConfig'
+import {
+  DEFAULT_BASE_TIME,
+  DEFAULT_BASE_TIME_FORMAT,
+  occFromDuration,
+  type BaseNotification,
+  type EscalationLevel,
+} from '../../services/alertConfig'
 
 export type BufferUnit = 'minutes' | 'hours'
+export type PolicyDraftMode = 'level' | 'base'
 
-export interface EscalationDraft {
+export interface PolicyDraft {
+  mode: PolicyDraftMode
+  /** Breach duration — the ONLY condition input; occ derives from it. */
   amount: string
   unit: BufferUnit
   recipients: string[]
@@ -14,33 +23,74 @@ export interface EscalationDraft {
   addRecipient: (email: string) => void
   removeRecipient: (email: string) => void
   setSearch: (v: string) => void
-  /** Validate and return the escalation, or null (error state set). */
-  submit: () => EscalationLevel | null
+  /** Derived engine occurrence value for the current input (display). */
+  derivedOcc: number | null
+  /** Validate and return the escalation level, or null (error state set). */
+  submitLevel: () => EscalationLevel | null
+  /** Validate and return the base notification, or null (error state set). */
+  submitBase: () => BaseNotification | null
 }
 
-function initialAmount(initial: EscalationLevel | null): { amount: string; unit: BufferUnit } {
-  const minutes = initial?.afterMinutes ?? null
-  if (minutes != null && minutes >= 60 && minutes % 60 === 0) {
-    return { amount: String(minutes / 60), unit: 'hours' }
+type PolicyDraftInitial =
+  | { mode: 'level'; level: EscalationLevel | null }
+  | { mode: 'base'; base: BaseNotification | null }
+
+function initialFields(initial: PolicyDraftInitial): {
+  amount: string
+  unit: BufferUnit
+  recipients: string[]
+} {
+  if (initial.mode === 'level') {
+    const level = initial.level
+    return {
+      amount: level ? String(level.time) : '',
+      unit: level?.timeFormat === 'hour' ? 'hours' : 'minutes',
+      recipients: level?.recipients ?? [],
+    }
   }
-  return { amount: minutes != null ? String(minutes) : '', unit: 'minutes' }
+  const base = initial.base
+  return {
+    // New base prefills the default duration (30 minutes).
+    amount: String(base?.time ?? DEFAULT_BASE_TIME),
+    unit: (base?.timeFormat ?? DEFAULT_BASE_TIME_FORMAT) === 'hour' ? 'hours' : 'minutes',
+    recipients: base?.recipients ?? [],
+  }
 }
 
 /**
- * Form state for editing one escalation level: breach buffer (minutes or
- * hours, stored as minutes) + recipients. Container-agnostic — the popover,
- * modal and bulk flows all share it. Initializes from `initial` at mount —
- * key the consuming component by edit target.
+ * Form state for one trigger notification (base or escalation level): a
+ * breach duration (time + unit) + recipients. The engine's occurrence value
+ * is DERIVED (durationSeconds / 10s poll) and never edited directly.
+ * Container-agnostic — popovers, modal and bulk flows all share it.
+ * Initializes from `initial` at mount — key the consuming component.
  */
-export function useEscalationDraft(initial: EscalationLevel | null): EscalationDraft {
-  const start = initialAmount(initial)
+export function usePolicyDraft(initial: PolicyDraftInitial): PolicyDraft {
+  const start = initialFields(initial)
   const [amount, setAmount] = useState(start.amount)
   const [unit, setUnit] = useState<BufferUnit>(start.unit)
-  const [recipients, setRecipients] = useState<string[]>(initial?.recipients ?? [])
+  const [recipients, setRecipients] = useState<string[]>(start.recipients)
   const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
 
+  const timeFormat = unit === 'hours' ? ('hour' as const) : ('minute' as const)
+  const amountValue = Number(amount)
+  const validTime = Number.isFinite(amountValue) && amountValue > 0
+
+  const submitCondition = (): { time: number; occValue: number } | null => {
+    if (!validTime) {
+      setError('Enter a breach duration greater than 0.')
+      return null
+    }
+    if (recipients.length === 0) {
+      setError('Select at least one recipient.')
+      return null
+    }
+    setError(null)
+    return { time: amountValue, occValue: occFromDuration(amountValue, timeFormat) }
+  }
+
   return {
+    mode: initial.mode,
     amount,
     unit,
     recipients,
@@ -51,18 +101,14 @@ export function useEscalationDraft(initial: EscalationLevel | null): EscalationD
     addRecipient: (email) => setRecipients((r) => (r.includes(email) ? r : [...r, email])),
     removeRecipient: (email) => setRecipients((r) => r.filter((e) => e !== email)),
     setSearch,
-    submit: () => {
-      const value = Number(amount)
-      if (!Number.isFinite(value) || value <= 0) {
-        setError('Enter a breach duration greater than 0.')
-        return null
-      }
-      if (recipients.length === 0) {
-        setError('Select at least one recipient.')
-        return null
-      }
-      setError(null)
-      return { afterMinutes: unit === 'hours' ? value * 60 : value, recipients }
+    derivedOcc: validTime ? occFromDuration(amountValue, timeFormat) : null,
+    submitLevel: () => {
+      const condition = submitCondition()
+      return condition ? { ...condition, timeFormat, recipients } : null
+    },
+    submitBase: () => {
+      const condition = submitCondition()
+      return condition ? { ...condition, timeFormat, recipients } : null
     },
   }
 }

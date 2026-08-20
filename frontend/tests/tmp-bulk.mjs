@@ -37,23 +37,36 @@ check(
 )
 check('save fired', saves.length >= 1, `saves=${saves.length}`)
 
-// Apply escalation chain (1 level) to selection
+// Slot-targeted apply: default slot is Base (30min prefilled) — apply it.
 await bar.getByRole('button', { name: 'Apply Escalation' }).click()
 const modal = page.locator('.bulk-escalation')
 await modal.waitFor()
-await modal.locator('input[type="number"]').fill('45')
+check('slot picker offers Base/1st/2nd/3rd', (await modal.getByTestId('bulk-slot-picker').textContent())?.includes('Base') === true)
+await modal.getByText('Devi lal gadri').click()
+await modal.getByRole('button', { name: 'Apply', exact: true }).click()
+await page.waitForTimeout(400)
+const baseCell = await row('Cooling Fan A1810').locator('.col-base .esc-card').textContent()
+check('base slot applied to selected rows', baseCell?.includes('30min') === true && baseCell?.includes('Devi') === true, baseCell ?? '')
+
+// Now the 1st Escalation slot — the base must stay untouched.
+await bar.getByRole('button', { name: 'Apply Escalation' }).click()
+await modal.waitFor()
+await modal.getByRole('button', { name: '1st Escalation' }).click()
+await modal.locator('.buffer-row input').fill('45')
 await modal.getByText('Vijay Chintala').click()
 await modal.getByRole('button', { name: 'Apply', exact: true }).click()
 await page.waitForTimeout(400)
-const escCells = await row('Cooling Fan A1810').locator('.esc-card').first().textContent()
+const escCells = await row('Cooling Fan A1810').locator('.col-escalation .esc-card').first().textContent()
 check('escalation applied to selected row', escCells?.includes('45min') === true && escCells?.includes('Vijay') === true, escCells ?? '')
+const baseAfterLevel = await row('Cooling Fan A1810').locator('.col-base .esc-card').textContent()
+check('base slot untouched by level apply', baseAfterLevel?.includes('Devi') === true, baseAfterLevel ?? '')
 
 // Row selection persists; delete escalations lives under ⋯ More
 await bar.getByRole('button', { name: 'More' }).click()
 await page.locator('.bulk-more-menu').getByText('Delete Escalations').click()
 await page.getByRole('button', { name: 'Delete', exact: true }).click()
 await page.waitForTimeout(400)
-const row1AfterDelete = await row('Cooling Fan A1810').locator('.esc-card').first().textContent()
+const row1AfterDelete = await row('Cooling Fan A1810').locator('.col-escalation .esc-card').first().textContent()
 check('escalations deleted', row1AfterDelete?.includes('Configure') === true, row1AfterDelete ?? '')
 const checkedAfterDelete = await row('Cooling Fan A1810')
   .locator('.status-cell input')

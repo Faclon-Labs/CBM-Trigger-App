@@ -61,7 +61,7 @@ export function BulkActionBar({
   const [confirm, setConfirm] = useState<'delete' | 'paste' | null>(null)
   const [thresholdsOpen, setThresholdsOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
-  const [morePos, setMorePos] = useState<{ left: number; bottom: number } | null>(null)
+  const [morePos, setMorePos] = useState<{ right: number; bottom: number } | null>(null)
   const moreRef = useRef<HTMLSpanElement>(null)
 
   if (count === 0) return null
@@ -69,7 +69,14 @@ export function BulkActionBar({
   const toggleMore = () => {
     if (!moreOpen) {
       const rect = moreRef.current?.getBoundingClientRect()
-      if (rect) setMorePos({ left: rect.left, bottom: window.innerHeight - rect.top + 6 })
+      // Right-anchored: the menu grows LEFTWARD from the trigger so wide
+      // items ("Delete Escalations") can never run off the screen edge.
+      if (rect) {
+        setMorePos({
+          right: Math.max(12, window.innerWidth - rect.right),
+          bottom: window.innerHeight - rect.top + 6,
+        })
+      }
     }
     setMoreOpen((open) => !open)
   }
@@ -144,7 +151,7 @@ export function BulkActionBar({
         createPortal(
           <div
             className="bulk-more-menu"
-            style={{ left: morePos.left, bottom: morePos.bottom }}
+            style={{ right: morePos.right, bottom: morePos.bottom }}
             onClick={() => setMoreOpen(false)}
           >
             <DropdownMenu>

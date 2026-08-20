@@ -133,6 +133,9 @@ try {
     await page.route('**/iosense-api/account/contact', (route) => {
       route.fulfill({ contentType: 'application/json', body: JSON.stringify({ success: true, data: [] }) })
     })
+    await page.route('**/iosense-api/account/groupContact/fetch', (route) => {
+      route.fulfill({ contentType: 'application/json', body: JSON.stringify({ success: true, data: [] }) })
+    })
     await page.route('**/iosense-api/account/processFlow/byType/**', (route) => {
       route.fulfill({ contentType: 'application/json', body: JSON.stringify({ success: true, data: null }) })
     })

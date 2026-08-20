@@ -6,7 +6,7 @@ import { IconButton } from '@faclon-labs/design-sdk/IconButton'
 import type { EscalationLevel } from '../../services/alertConfig'
 import type { Contact } from '../../services/contacts'
 import { EscalationEditor } from './EscalationEditor'
-import { useEscalationDraft } from './escalationDraft'
+import { usePolicyDraft } from './escalationDraft'
 
 export interface EscalationPopoverTarget {
   devID: string
@@ -48,7 +48,7 @@ function EscalationPopoverPanel({
   onRemove,
   onClose,
 }: EscalationPopoverProps & { target: EscalationPopoverTarget }) {
-  const draft = useEscalationDraft(target.current)
+  const draft = usePolicyDraft({ mode: 'level', level: target.current })
   const panelRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -67,7 +67,7 @@ function EscalationPopoverPanel({
   }, [onClose])
 
   const save = () => {
-    const escalation = draft.submit()
+    const escalation = draft.submitLevel()
     if (escalation) onSave(escalation)
   }
 

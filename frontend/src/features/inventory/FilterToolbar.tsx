@@ -121,6 +121,23 @@ export function FilterToolbar({
       onDismiss: () => setFilters((f) => ({ ...f, enabledOnly: false })),
     })
   }
+  const unit = CBM_CONFIG.sensors[filters.sensor].defaultUnit
+  for (const value of filters.warningLimits) {
+    chips.push({
+      key: `warn:${value}`,
+      label: `Warning: ${value == null ? 'No limit' : `${value} ${unit}`}`,
+      onDismiss: () =>
+        setFilters((f) => ({ ...f, warningLimits: f.warningLimits.filter((v) => v !== value) })),
+    })
+  }
+  for (const value of filters.criticalLimits) {
+    chips.push({
+      key: `crit:${value}`,
+      label: `Critical: ${value == null ? 'No limit' : `${value} ${unit}`}`,
+      onDismiss: () =>
+        setFilters((f) => ({ ...f, criticalLimits: f.criticalLimits.filter((v) => v !== value) })),
+    })
+  }
 
   return (
     <div className="filter-toolbar" data-testid="inventory-filters">

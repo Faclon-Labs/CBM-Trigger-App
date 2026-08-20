@@ -59,26 +59,129 @@ export const CONTACTS = [
   { _id: 'c3', name: { first: 'Rahul', last: 'Sharma' }, emails: ['rahul@iosense.io'] },
 ]
 
+/** Default contact groups; c9 exists ONLY in a group (merge-resolution). */
+export const CONTACT_GROUPS = [
+  {
+    _id: 'g1',
+    title: 'Group A',
+    star: false,
+    contacts: [
+      { _id: 'c1', name: { first: 'Devi lal', last: 'gadri' }, emails: ['devi@iosense.io'], mobiles: [] },
+      { _id: 'c9', name: { first: 'Gopesh', last: 'Vijay' }, emails: ['gopesh@iosense.io'], mobiles: [] },
+    ],
+  },
+  {
+    _id: 'g2',
+    title: 'Group B',
+    star: false,
+    contacts: [
+      { _id: 'c3', name: { first: 'Rahul', last: 'Sharma' }, emails: ['rahul@iosense.io'], mobiles: [] },
+    ],
+  },
+]
+
 function devicesResponseFor(request, children) {
   const search = request.postDataJSON()?.search?.devID ?? []
   const wantsAssets = search.some((s) => s.includes('FLVA_') || s.includes('ST65_ASSET'))
-  return wantsAssets && !search.some((s) => s.startsWith('FLVM_'))
-    ? listResponse(ASSETS)
-    : listResponse(children)
+  if (wantsAssets && !search.some((s) => s.startsWith('FLVM_'))) {
+    return listResponse(ASSETS)
+  }
+  // Partial-match OR on the requested ids, like the real platform — chunked
+  // requests must not receive the whole account's devices back.
+  const matched = children.filter((d) => search.some((s) => d.devID.includes(s)))
+  return listResponse(search.length > 0 ? matched : children)
 }
 
 /**
+ * ENMS event categories the app resolves at runtime. The acceleration pair
+ * deliberately uses the DOUBLE-c spelling here (differs from CBM_CONFIG's
+ * single-c "Aceleration") — resolution must match via alias spellings.
+ */
+export const EVENT_CATEGORIES = [
+  { _id: 'ev1', name: 'Velocity Warning' },
+  { _id: 'ev2', name: 'Velocity Critical' },
+  { _id: 'ev3', name: 'Acceleration Warning' },
+  { _id: 'ev4', name: 'Acceleration Critical' },
+  { _id: 'ev5', name: 'Noise Warning' },
+  { _id: 'ev6', name: 'Noise Critical' },
+  { _id: 'ev7', name: 'Temperature Warning' },
+  { _id: 'ev8', name: 'Temperature Critical' },
+]
+
+/**
  * Install all platform stubs on a page. Returns request counters.
- * options.alertConfig   — cbmAlerts payload returned by processFlow/byType.
- * options.onSave        — called with the PUT/POST userConfig body.
- * options.extraChildren — additional child devices (e.g. CHILD_WITHOUT_PROPERTIES).
+ * options.alertConfig     — cbmAlerts payload returned by processFlow/byType.
+ * options.onSave          — called with the PUT/POST userConfig body.
+ * options.onTriggerWrite  — called with {method, id?, body?} per notifexp call.
+ * options.notifexpDelayMs — artificial latency per notifexp call; combined
+ *                           with counters.notifexpMaxInFlight it lets tests
+ *                           assert strictly serial engine writes.
+ * options.enforceUniqueTitles — reject POSTs whose title matches a live
+ *                           trigger (mimics the engine's duplicate-title
+ *                           rule at account scope).
+ * options.extraChildren   — additional child devices (e.g. CHILD_WITHOUT_PROPERTIES).
  */
 export async function stubPlatform(
   page,
-  { alertConfig = null, onSave = null, extraChildren = [] } = {},
+  {
+    alertConfig = null,
+    onSave = null,
+    onTriggerWrite = null,
+    notifexpDelayMs = 0,
+    enforceUniqueTitles = false,
+    /** DELETE /notifexp/{id} responds 500 while GET /notifexp/{id} 404s —
+     *  simulates the platform 500ing on already-deleted triggers. */
+    notifexpDelete500 = false,
+    contactGroups = null,
+    extraChildren = [],
+  } = {},
 ) {
   const children = [...CHILDREN, ...extraChildren]
-  const counters = { devices: 0, metadata: 0 }
+  const counters = {
+    devices: 0,
+    children: 0,
+    metadata: 0,
+    notifexp: 0,
+    notifexpInFlight: 0,
+    notifexpMaxInFlight: 0,
+    events: 0,
+    lastDPs: 0,
+  }
+  let nextTriggerId = 0
+  /** Live trigger titles by id (duplicate-title simulation). */
+  const liveTitles = new Map()
+  /** Engine-side state per id (the GET endpoint FLIPS it, like live). */
+  const liveStates = new Map()
+  /** Full stored docs by id (the GET echo / full-doc PUT contract). */
+  const liveDocs = new Map()
+  // escalationMatrix title/message/description whitelist (probe-proven
+  // 2026-08-18): anything else → "Invalid data", like live.
+  const MATRIX_TEXT_RE = /^[A-Za-z0-9 .,_-]*$/
+  const matrixTextInvalid = (body) =>
+    (body?.escalationMatrix ?? []).some((e) =>
+      [e?.title, e?.message, e?.description].some(
+        (t) => typeof t === 'string' && !MATRIX_TEXT_RE.test(t),
+      ),
+    )
+  // Server-populated fields a stored doc carries (a PUT body missing them
+  // falls through to create-and-collide, like live).
+  const serverFields = (id, body) => ({
+    devTypeID: 'ST65_VIBRATION_SENSOR',
+    orgHostName: 'iosense.io',
+    orgName: 'Faclon Labs',
+    added_by: 'user-1',
+    thresFactor: 0.98,
+    skipFlag: false,
+    flag: 0,
+    triggerCount: 0,
+    UTCintervals: [],
+    processedConditonParams: { m: 1, c: 0, min: 0, max: 20 },
+    devName: `dev ${body?.devID ?? id}`,
+    targetType: 'fixed',
+    mappedToWidget: false,
+    escalationType: 'occurrenceWithTill',
+    __v: 0,
+  })
   await page.route('**/iosense-api/retrieve-sso-token/**', (r) =>
     r.fulfill({
       contentType: 'application/json',
@@ -98,15 +201,24 @@ export async function stubPlatform(
     counters.metadata++
     r.fulfill({ status: 500, contentType: 'application/json', body: '{"success":false}' })
   })
-  await page.route('**/iosense-api/account/map/cimconAssetsMap/getChildrenDevices/**', (r) =>
+  await page.route('**/iosense-api/account/map/cimconAssetsMap/getChildrenDevices/**', (r) => {
+    counters.children++
+    // BATCH endpoint (2026-08-14): comma-separated ids → array response;
+    // all stub children live under the FIRST requested asset.
+    const ids = decodeURIComponent(r.request().url().split('/').pop() ?? '')
+      .split(',')
+      .filter(Boolean)
     r.fulfill({
       contentType: 'application/json',
       body: JSON.stringify({
         success: true,
-        data: { faclonAssetId: 'FLVA_A1106', devices: children.map((d) => d.devID) },
+        data: ids.map((id, index) => ({
+          faclonAssetId: id,
+          devices: index === 0 ? children.map((d) => d.devID) : [],
+        })),
       }),
-    }),
-  )
+    })
+  })
   await page.route('**/iosense-api/account/contact', (r) =>
     r.fulfill({
       contentType: 'application/json',
@@ -131,7 +243,136 @@ export async function stubPlatform(
       body: JSON.stringify({ success: true, data: { _id: 'cfg1' } }),
     })
   })
+  // Trigger engine: POST = create, DELETE by id. Tracks in-flight overlap so
+  // suites can prove the app writes strictly one at a time.
+  await page.route('**/iosense-api/account/notifexp**', (r) => {
+    counters.notifexp++
+    counters.notifexpInFlight++
+    counters.notifexpMaxInFlight = Math.max(counters.notifexpMaxInFlight, counters.notifexpInFlight)
+    const finish = (payload) => {
+      const respond = () => {
+        counters.notifexpInFlight--
+        r.fulfill({ contentType: 'application/json', body: JSON.stringify(payload) })
+      }
+      if (notifexpDelayMs > 0) setTimeout(respond, notifexpDelayMs)
+      else respond()
+    }
+    const method = r.request().method()
+    if (method === 'DELETE') {
+      const id = r.request().url().split('/').pop()
+      liveStates.delete(id)
+      liveDocs.delete(id)
+      if (notifexpDelete500) {
+        onTriggerWrite?.({ method, id, status: 500 })
+        counters.notifexpInFlight--
+        r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ success: false }) })
+        return
+      }
+      liveTitles.delete(id)
+      onTriggerWrite?.({ method, id })
+      finish({ success: true })
+      return
+    }
+    if (method === 'GET') {
+      // The TOGGLE endpoint (like live): flips state and echoes the doc.
+      const id = r.request().url().split('/').pop()
+      counters.notifexpInFlight--
+      if (notifexpDelete500 || !liveTitles.has(id)) {
+        r.fulfill({ contentType: 'application/json', body: JSON.stringify({ success: false }) })
+        return
+      }
+      // Live 2026-08-19: GET on a deleted id answers 200 {success:false},
+      // NOT a 404 — the app's ghost detection matches on that.
+      const flipped = (liveStates.get(id) ?? 'on') === 'on' ? 'off' : 'on'
+      liveStates.set(id, flipped)
+      onTriggerWrite?.({ method, id, state: flipped })
+      r.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: { ...(liveDocs.get(id) ?? { title: liveTitles.get(id) }), _id: id, state: flipped },
+        }),
+      })
+      return
+    }
+    if (method === 'PUT') {
+      // Live contract (probe-proven 2026-08-18): the body must be the FULL
+      // stored doc (server fields included) with a live _id — a lean body
+      // falls through to create-and-collide. Matrix strings re-validated.
+      // The `state` field is IGNORED (stored state survives).
+      const body = r.request().postDataJSON()
+      const id = body?._id
+      const hasServerFields = Boolean(body?.added_by && body?.orgHostName)
+      if (!id || !liveDocs.has(id) || !hasServerFields) {
+        onTriggerWrite?.({ method, id, rejected: true, body })
+        finish({ success: false, errors: ['An trigger already exists with this title.'] })
+        return
+      }
+      if (matrixTextInvalid(body)) {
+        onTriggerWrite?.({ method, id, rejected: true, body })
+        finish({ success: false, errors: ['Invalid data'] })
+        return
+      }
+      const stored = { ...liveDocs.get(id), ...body, _id: id, state: liveStates.get(id) ?? 'on' }
+      liveDocs.set(id, stored)
+      liveTitles.set(id, stored.title)
+      onTriggerWrite?.({ method, id, body })
+      finish({ success: true, data: stored })
+      return
+    }
+    const body = r.request().postDataJSON()
+    // Mirror the live create validator's strictness (probe-proven): extra
+    // fields (`state`/`escalationType`) and matrix strings outside the
+    // whitelist are rejected as "Invalid data".
+    if ('state' in (body ?? {}) || 'escalationType' in (body ?? {}) || matrixTextInvalid(body)) {
+      onTriggerWrite?.({ method, rejected: true, body })
+      finish({ success: false, errors: ['Invalid data'] })
+      return
+    }
+    if (enforceUniqueTitles && [...liveTitles.values()].includes(body?.title)) {
+      onTriggerWrite?.({ method, rejected: true, body })
+      finish({ success: false, errors: ['An trigger already exists with this title.'] })
+      return
+    }
+    const id = body?._id ?? `trg-${++nextTriggerId}`
+    liveTitles.set(id, body?.title)
+    liveStates.set(id, 'on')
+    liveDocs.set(id, { ...body, ...serverFields(id, body), _id: id, state: 'on' })
+    onTriggerWrite?.({ method, id, body })
+    finish({ success: true, data: liveDocs.get(id) })
+  })
+  await page.route('**/iosense-api/account/groupContact/fetch', (r) =>
+    r.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({ success: true, data: contactGroups ?? CONTACT_GROUPS }),
+    }),
+  )
+  await page.route('**/iosense-api/account/event', (r) => {
+    counters.events++
+    r.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({ success: true, data: EVENT_CATEGORIES }),
+    })
+  })
+  await page.route('**/iosense-api/account/deviceData/getLastDPsofDevicesAndSensorProcessed', (r) => {
+    counters.lastDPs++
+    const pairs = r.request().postDataJSON()?.devices ?? []
+    r.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        success: true,
+        data: pairs.map((p) => ({ devID: p.devID, sensor: p.sensor, time: '2026-08-07T00:00:00Z', value: 3.2, unit: 'mm/s' })),
+      }),
+    })
+  })
 
+  // Test helper: make a trigger disappear engine-side (someone deleted it
+  // on the platform) without the app knowing — for ghost-recovery tests.
+  counters.vanishTrigger = (id) => {
+    liveTitles.delete(id)
+    liveStates.delete(id)
+    liveDocs.delete(id)
+  }
   return counters
 }
 

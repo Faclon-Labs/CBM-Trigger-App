@@ -1,17 +1,44 @@
 import { api, ApiError } from './iosense/api'
-import type { CbmSensorKey } from '../config/cbm'
+import { CBM_LEVELS, POLL_INTERVAL_SECONDS, type CbmLevel, type CbmSensorKey } from '../config/cbm'
 
 /**
- * Alert configuration (Status + Escalations), persisted on the platform via
- * the account userConfig endpoints (configType AISDK) so it survives reloads
- * and is not tied to this browser. Stored under config.cbmAlerts, merging
- * with whatever else lives in the AISDK config document.
+ * Alert configuration (Status + Base + Escalations), persisted on the
+ * platform via the account userConfig endpoints (configType AISDK) so it
+ * survives reloads and is not tied to this browser. Stored under
+ * config.cbmAlerts, merging with whatever else lives in the AISDK document.
+ *
+ * The model mirrors the trigger-engine payload (POST /account/notifexp)
+ * 1:1: `base` = the trigger's own selectedContacts + occValue; each
+ * escalation level = one escalationMatrix entry with condition
+ * {occValue, timeFormat, time}.
  *
  * functionIDs: getUserConfigByType, addUserConfig, updateUserConfig.
  */
+export type EscalationTimeFormat = 'minute' | 'hour'
+
+/**
+ * Engine escalationMatrix[].condition + recipients. The user configures the
+ * DURATION (time + timeFormat); `occValue` is always DERIVED from it via
+ * the 10s polling rate (occFromDuration) — never user-editable.
+ */
 export interface EscalationLevel {
-  /** Breach must persist longer than this many minutes. */
-  afterMinutes: number
+  /** DERIVED: datapoints in breach = durationSeconds / pollInterval. */
+  occValue: number
+  /** condition.time — how long the breach must persist. */
+  time: number
+  /** condition.timeFormat — unit of `time`. */
+  timeFormat: EscalationTimeFormat
+  recipients: string[]
+}
+
+/**
+ * The trigger's base notification: selectedContacts + top-level occValue.
+ * Same duration-driven shape as a level — occValue is derived.
+ */
+export interface BaseNotification {
+  occValue: number
+  time: number
+  timeFormat: EscalationTimeFormat
   recipients: string[]
 }
 
@@ -21,8 +48,10 @@ export interface ThresholdOverride {
 }
 
 export interface SensorAlertEntry {
-  /** enabled → alerts fire on breach; disabled → frozen. */
+  /** enabled → alerts fire on breach; disabled → engine triggers deleted. */
   enabled: boolean
+  /** Base Limit column; without recipients here no trigger is created. */
+  base?: BaseNotification
   escalations: EscalationLevel[]
   /**
    * Manual limits entered in-app; effective limit = override ?? device
@@ -33,12 +62,121 @@ export interface SensorAlertEntry {
   lastModified?: { at: string }
 }
 
+/** Engine trigger owned by this app for one device+sensor+channel+severity. */
+export interface TriggerRef {
+  id: string
+  /** Fingerprint of the payload-relevant config at last successful sync. */
+  hash: string
+  /**
+   * Engine-side state as last set by the app. State flips use the toggle
+   * endpoint (GET /notifexp/{id}), so the current side must be tracked.
+   */
+  state?: 'on' | 'off'
+}
+
+/** devID → sensorKey → channel (e.g. "D35") → severity → ref. */
+export type TriggerRefMap = Record<
+  string,
+  Partial<Record<CbmSensorKey, Record<string, Partial<Record<CbmLevel, TriggerRef>>>>>
+>
+
 export interface CbmAlertConfig {
   version: 1
   devices: Record<string, Partial<Record<CbmSensorKey, SensorAlertEntry>>>
+  /**
+   * Written ONLY by triggerSync (never by policy editors, never copied
+   * between devices). Sibling of `devices` so entry copy/paste/import can
+   * never leak another device's trigger ids.
+   */
+  triggers?: TriggerRefMap
 }
 
 export const EMPTY_ALERT_CONFIG: CbmAlertConfig = { version: 1, devices: {} }
+
+/** Default breach duration for a new/seeded base notification (minutes). */
+export const DEFAULT_BASE_TIME = 30
+export const DEFAULT_BASE_TIME_FORMAT: EscalationTimeFormat = 'minute'
+
+/** Duration → engine occurrence value (datapoints at the 10s poll rate). */
+export function occFromDuration(
+  time: number,
+  timeFormat: EscalationTimeFormat,
+): number {
+  const seconds = timeFormat === 'hour' ? time * 3600 : time * 60
+  return Math.max(1, Math.round(seconds / POLL_INTERVAL_SECONDS))
+}
+
+/** Human duration for email copy: "30 minutes", "1 hour", "2 hours". */
+export function durationLabel(level: Pick<EscalationLevel, 'time' | 'timeFormat'>): string {
+  const unit = level.timeFormat === 'hour' ? 'hour' : 'minute'
+  return `${level.time} ${unit}${level.time === 1 ? '' : 's'}`
+}
+
+/** A level that actually escalates (not a chain-padding entry). */
+export function isConfiguredLevel(level: EscalationLevel): boolean {
+  return level.recipients.length > 0 && level.time > 0
+}
+
+/** Base notification that actually notifies someone → a trigger can exist. */
+export function isConfiguredBase(base: BaseNotification | undefined): boolean {
+  return base != null && base.recipients.length > 0 && base.time > 0
+}
+
+/**
+ * Minutes → level condition, the one conversion rule shared by the legacy
+ * sanitizer migration and Excel duration imports: hour-divisible values are
+ * stored as hours; occValue derives from the duration.
+ */
+export function escalationFromMinutes(minutes: number, recipients: string[]): EscalationLevel {
+  const m = Number.isFinite(minutes) && minutes > 0 ? minutes : 0
+  const hours = m > 0 && m % 60 === 0
+  const time = hours ? m / 60 : m
+  const timeFormat: EscalationTimeFormat = hours ? 'hour' : 'minute'
+  return { occValue: time > 0 ? occFromDuration(time, timeFormat) : 0, time, timeFormat, recipients }
+}
+
+/** Level condition → total minutes (Excel duration cells). */
+export function levelMinutes(level: Pick<EscalationLevel, 'time' | 'timeFormat'>): number {
+  return level.timeFormat === 'hour' ? level.time * 60 : level.time
+}
+
+/**
+ * Patch ONE notification slot of an entry: the base or a 0-based escalation
+ * level. Everything else (status, other levels, thresholds) is preserved.
+ * `null` clears the slot. Shared by the bulk Apply modal and group rows.
+ */
+export function patchEntrySlot(
+  current: SensorAlertEntry,
+  target: 'base' | number,
+  value: BaseNotification | EscalationLevel | null,
+): SensorAlertEntry {
+  if (target === 'base') {
+    const entry = { ...current }
+    if (value && value.recipients.length > 0) entry.base = value
+    else delete entry.base
+    return entry
+  }
+  const escalations = [...current.escalations]
+  if (value === null) {
+    escalations.splice(target, 1)
+  } else {
+    while (escalations.length < target) {
+      escalations.push({ occValue: 0, time: 0, timeFormat: 'minute', recipients: [] })
+    }
+    escalations[target] = value
+  }
+  return { ...current, escalations }
+}
+
+/** Seeded/default base: 30 minutes with the derived occurrence value. */
+export function defaultBase(recipients: string[]): BaseNotification {
+  return {
+    occValue: occFromDuration(DEFAULT_BASE_TIME, DEFAULT_BASE_TIME_FORMAT),
+    time: DEFAULT_BASE_TIME,
+    timeFormat: DEFAULT_BASE_TIME_FORMAT,
+    recipients,
+  }
+}
 
 const CONFIG_TYPE = 'AISDK'
 const CONFIG_TITLE = 'CBM Alert Management'
@@ -66,6 +204,100 @@ interface WriteResponse {
 let docId: string | null = null
 let docConfig: Record<string, unknown> = {}
 
+function cleanRecipients(raw: unknown): string[] {
+  return (Array.isArray(raw) ? raw : []).filter(
+    (r): r is string => typeof r === 'string' && r.length > 0,
+  )
+}
+
+/**
+ * One escalation level from stored JSON. Accepts the current shape
+ * ({occValue, time, timeFormat, recipients}) and migrates the legacy one
+ * ({afterMinutes, recipients}): hour-divisible minutes become hours, and
+ * occValue mirrors time (the platform sample convention).
+ */
+function sanitizeEscalation(e: Record<string, unknown>): EscalationLevel {
+  const recipients = cleanRecipients(e.recipients)
+  if (e.time != null || e.timeFormat != null || e.occValue != null) {
+    const time = Number(e.time)
+    const timeFormat: EscalationTimeFormat = e.timeFormat === 'hour' ? 'hour' : 'minute'
+    const cleanTime = Number.isFinite(time) && time > 0 ? time : 0
+    return {
+      // occValue is derived, never trusted from storage — this also
+      // auto-migrates old configs where occ mirrored the time value.
+      occValue: cleanTime > 0 ? occFromDuration(cleanTime, timeFormat) : 0,
+      time: cleanTime,
+      timeFormat,
+      recipients,
+    }
+  }
+  // Legacy shape (pre trigger-engine integration).
+  return escalationFromMinutes(Number((e as { afterMinutes?: unknown }).afterMinutes), recipients)
+}
+
+/** Base from stored JSON: duration-shaped, legacy occ-only, or absent. */
+function sanitizeBase(raw: unknown): BaseNotification | null {
+  if (raw == null || typeof raw !== 'object') return null
+  const recipients = cleanRecipients((raw as { recipients?: unknown }).recipients)
+  const time = Number((raw as { time?: unknown }).time)
+  if (Number.isFinite(time) && time > 0) {
+    const timeFormat: EscalationTimeFormat =
+      (raw as { timeFormat?: unknown }).timeFormat === 'hour' ? 'hour' : 'minute'
+    return { occValue: occFromDuration(time, timeFormat), time, timeFormat, recipients }
+  }
+  // Legacy occ-only base: reconstruct the duration from occ × poll rate.
+  const occ = Number((raw as { occValue?: unknown }).occValue)
+  const seconds =
+    Number.isFinite(occ) && occ > 0 ? occ * POLL_INTERVAL_SECONDS : DEFAULT_BASE_TIME * 60
+  const asHours = seconds % 3600 === 0
+  const migratedTime = asHours ? seconds / 3600 : Math.max(1, Math.round(seconds / 60))
+  const migratedFormat: EscalationTimeFormat = asHours ? 'hour' : 'minute'
+  return {
+    occValue: occFromDuration(migratedTime, migratedFormat),
+    time: migratedTime,
+    timeFormat: migratedFormat,
+    recipients,
+  }
+}
+
+function sanitizeTriggerRefs(raw: unknown): TriggerRefMap | undefined {
+  if (raw == null || typeof raw !== 'object') return undefined
+  const clean: TriggerRefMap = {}
+  for (const [devID, sensors] of Object.entries(raw as Record<string, unknown>)) {
+    if (sensors == null || typeof sensors !== 'object') continue
+    const cleanSensors: TriggerRefMap[string] = {}
+    for (const [sensor, channels] of Object.entries(sensors as Record<string, unknown>)) {
+      if (channels == null || typeof channels !== 'object') continue
+      const cleanChannels: Record<string, Partial<Record<CbmLevel, TriggerRef>>> = {}
+      for (const [channel, levels] of Object.entries(channels as Record<string, unknown>)) {
+        if (levels == null || typeof levels !== 'object') continue
+        const cleanLevels: Partial<Record<CbmLevel, TriggerRef>> = {}
+        for (const level of CBM_LEVELS) {
+          const ref = (levels as Record<string, unknown>)[level]
+          if (ref == null || typeof ref !== 'object') continue
+          const id = (ref as { id?: unknown }).id
+          const hash = (ref as { hash?: unknown }).hash
+          const state = (ref as { state?: unknown }).state
+          if (typeof id === 'string' && id && typeof hash === 'string') {
+            cleanLevels[level] = {
+              id,
+              hash,
+              // Pre-tracking refs default to 'on' (creates start enabled).
+              state: state === 'off' ? 'off' : 'on',
+            }
+          }
+        }
+        if (Object.keys(cleanLevels).length > 0) cleanChannels[channel] = cleanLevels
+      }
+      if (Object.keys(cleanChannels).length > 0) {
+        cleanSensors[sensor as CbmSensorKey] = cleanChannels
+      }
+    }
+    if (Object.keys(cleanSensors).length > 0) clean[devID] = cleanSensors
+  }
+  return Object.keys(clean).length > 0 ? clean : undefined
+}
+
 /**
  * The stored doc is external JSON — normalize it so no shape (missing
  * escalations array, non-string recipients, junk numbers) can reach the
@@ -85,15 +317,13 @@ function sanitizeAlertConfig(stored: unknown): CbmAlertConfig | null {
       const rawEscalations = (entry as { escalations?: unknown }).escalations
       const escalations: EscalationLevel[] = (Array.isArray(rawEscalations) ? rawEscalations : [])
         .filter((e): e is Record<string, unknown> => e != null && typeof e === 'object')
-        .map((e) => {
-          const minutes = Number(e.afterMinutes)
-          return {
-            afterMinutes: Number.isFinite(minutes) && minutes > 0 ? minutes : 0,
-            recipients: (Array.isArray(e.recipients) ? e.recipients : []).filter(
-              (r): r is string => typeof r === 'string' && r.length > 0,
-            ),
-          }
-        })
+        .map(sanitizeEscalation)
+      let base = sanitizeBase((entry as { base?: unknown }).base) ?? undefined
+      if (!base && escalations[0] && escalations[0].recipients.length > 0) {
+        // Legacy config predating the Base Limit column: the base trigger
+        // used to be implied by level 1 — seed it so alerts keep firing.
+        base = defaultBase([...escalations[0].recipients])
+      }
       const rawOverride = (entry as { thresholdOverride?: unknown }).thresholdOverride
       let thresholdOverride: ThresholdOverride | undefined
       if (rawOverride != null && typeof rawOverride === 'object') {
@@ -114,12 +344,15 @@ function sanitizeAlertConfig(stored: unknown): CbmAlertConfig | null {
       cleanSensors[sensor as CbmSensorKey] = {
         enabled: Boolean((entry as { enabled?: unknown }).enabled),
         escalations,
+        ...(base ? { base } : {}),
         ...(thresholdOverride ? { thresholdOverride } : {}),
         ...(modifiedAt ? { lastModified: modifiedAt } : {}),
       }
     }
     clean.devices[devID] = cleanSensors
   }
+  const triggers = sanitizeTriggerRefs((stored as { triggers?: unknown }).triggers)
+  if (triggers) clean.triggers = triggers
   return clean
 }
 

@@ -3,7 +3,7 @@ import { getStoredToken } from '../../auth/token'
 
 /**
  * The ONE fetch wrapper for the IOsense platform. Every request in the app
- * goes through api.get/post/put/patch — never call fetch directly.
+ * goes through api.get/post/put/patch/delete — never call fetch directly.
  *
  * - Authorization is sent verbatim: the platform issues tokens already
  *   prefixed "Bearer ", so no concatenation happens here or anywhere.
@@ -87,5 +87,8 @@ export const api = {
   },
   patch<T>(path: string, body?: unknown): Promise<T> {
     return request<T>('PATCH', path, body)
+  },
+  delete<T>(path: string): Promise<T> {
+    return request<T>('DELETE', path)
   },
 }

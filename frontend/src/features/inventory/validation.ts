@@ -1,11 +1,15 @@
 import type { CbmSensorKey } from '../../config/cbm'
 import type { DeviceInventoryRow, ThresholdPair } from '../../services/cbmParser'
-import type { EscalationLevel, SensorAlertEntry } from '../../services/alertConfig'
+import { isConfiguredBase, isConfiguredLevel, type SensorAlertEntry } from '../../services/alertConfig'
 
 /**
  * Pure policy-validation rules. Single source of truth for KPI counts,
  * derived filters, row warning indicators and drawer badges.
+ * The configured-level/base predicates live in services/alertConfig
+ * (the trigger sync needs them too) and are re-exported here for the UI.
  */
+export { isConfiguredBase, isConfiguredLevel }
+
 export type IssueKind =
   | 'missing-threshold'
   | 'threshold-order'
@@ -15,11 +19,6 @@ export type IssueKind =
 export interface RowIssue {
   kind: IssueKind
   message: string
-}
-
-/** A level that actually notifies someone (not a chain-padding entry). */
-export function isConfiguredLevel(level: EscalationLevel): boolean {
-  return level.recipients.length > 0 && level.afterMinutes > 0
 }
 
 export interface EffectiveThresholds {
@@ -70,10 +69,11 @@ export function rowIssues(
       message: `Warning limit (${pair.warning}) exceeds critical limit (${pair.critical})`,
     })
   }
-  if (entry.enabled && !hasEscalation(entry)) {
+  if (entry.enabled && !isConfiguredBase(entry.base)) {
+    // Without a base notification no engine trigger is created at all.
     issues.push({
       kind: 'missing-escalation',
-      message: 'Alerts are enabled but no escalation level is configured',
+      message: 'Alerts are enabled but no base recipients are configured',
     })
   }
   entry.escalations.forEach((level, i) => {

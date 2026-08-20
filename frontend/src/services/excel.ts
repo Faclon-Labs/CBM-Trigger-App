@@ -1,6 +1,15 @@
 import { CBM_CONFIG, type CbmSensorKey } from '../config/cbm'
 import type { DeviceInventoryRow } from './cbmParser'
-import type { CbmAlertConfig, SensorAlertEntry } from './alertConfig'
+import {
+  DEFAULT_BASE_TIME,
+  defaultBase,
+  escalationFromMinutes,
+  levelMinutes,
+  occFromDuration,
+  type CbmAlertConfig,
+  type EscalationLevel,
+  type SensorAlertEntry,
+} from './alertConfig'
 
 /**
  * Sensor-scoped Excel bulk config.
@@ -15,9 +24,24 @@ function ordinal(n: number): string {
   return n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`
 }
 
-const FIXED_HEADERS = ['Device Name', 'Sensor', 'Warning Limit', 'Critical Limit', 'Status']
+const FIXED_HEADERS = [
+  'Device Name',
+  'Sensor',
+  'Warning Limit',
+  'Critical Limit',
+  'Status',
+  // Base notification = the trigger's own recipients + breach duration.
+  // Left empty, the base is seeded from level-1 recipients at 30min.
+  'Base Duration (min/hr)',
+  'Base Recipients',
+  // Informational only (LOCKED): derived from the duration at the 10s poll
+  // rate; recalculated on upload, never read back.
+  'Base Occurrence Value',
+]
 /** First N columns are read-only reference data (locked under protection). */
 const LOCKED_COLUMN_COUNT = 4
+/** Derived columns stay locked too — recalculated, never user-typed. */
+const LOCKED_HEADERS = new Set(['Base Occurrence Value'])
 
 const durationHeader = (level: number) => `${ordinal(level)} Escalation Duration (min/hr)`
 const recipientsHeader = (level: number) => `${ordinal(level)} Escalation Recipients`
@@ -49,6 +73,8 @@ export interface ParsedUploadRow {
   devID: string
   sensor: CbmSensorKey
   entry: SensorAlertEntry
+  /** File carried its own Base Recipients (wins over any existing base). */
+  hasExplicitBase: boolean
   /** Threshold values in the file that differ from current metadata. */
   thresholdDiff: { warning?: number; critical?: number }
 }
@@ -102,7 +128,18 @@ async function writeSensorWorkbook(
   ]
   sheet.columns = headers.map((header, i) => ({
     header,
-    width: i === 0 ? 34 : i >= FIXED_HEADERS.length ? (i % 2 === 1 ? 30 : 42) : 16,
+    width:
+      i === 0
+        ? 34
+        : i >= FIXED_HEADERS.length
+          ? (i - FIXED_HEADERS.length) % 2 === 0
+            ? 30
+            : 42
+          : header === 'Base Recipients'
+            ? 42
+            : header === 'Base Occurrence Value' || header === 'Base Duration (min/hr)'
+              ? 20
+              : 16,
   }))
 
   for (const row of rows) {
@@ -117,10 +154,13 @@ async function writeSensorWorkbook(
       warning ?? '',
       critical ?? '',
       entry?.enabled ? 'enabled' : 'disabled',
+      entry?.base ? formatDurationCell(levelMinutes(entry.base)) : '',
+      entry?.base?.recipients.join('; ') ?? '',
+      entry?.base?.occValue ?? '',
     ]
     for (let i = 0; i < levels; i++) {
       const esc = entry?.escalations[i]
-      cells.push(esc && esc.afterMinutes > 0 ? formatDurationCell(esc.afterMinutes) : '')
+      cells.push(esc && esc.time > 0 ? formatDurationCell(levelMinutes(esc)) : '')
       cells.push(esc?.recipients.join('; ') ?? '')
     }
     sheet.addRow(cells)
@@ -133,8 +173,11 @@ async function writeSensorWorkbook(
         cell.font = { bold: true }
         // Header row stays locked entirely.
       } else {
-        // Identity + limits are reference data; status/escalations editable.
-        cell.protection = { locked: colNumber <= LOCKED_COLUMN_COUNT }
+        // Identity + limits are reference data and derived columns are
+        // recalculated on upload; status/base/escalations stay editable.
+        cell.protection = {
+          locked: colNumber <= LOCKED_COLUMN_COUNT || LOCKED_HEADERS.has(headers[colNumber - 1]),
+        }
       }
     })
   })
@@ -188,6 +231,9 @@ function normalizeRecord(record: Record<string, unknown>): Record<string, unknow
     else if (key === 'warninglimit' || key === 'warning') out.warning = value
     else if (key === 'criticallimit' || key === 'critical') out.critical = value
     else if (key === 'status') out.status = value
+    else if (key.startsWith('baseduration')) out.baseDuration = value
+    else if (key === 'baserecipients') out.baseRecipients = value
+    // 'baseoccurrencevalue' etc. deliberately ignored — occ is derived.
     else {
       const duration =
         key.match(/^(\d+)(?:st|nd|rd|th)escalationduration/) ?? key.match(/^esc(\d+)minutes$/)
@@ -252,7 +298,7 @@ export async function parseUpload(
     const device = matches[0]
     const devID = device.devID
 
-    const escalations = []
+    const escalations: EscalationLevel[] = []
     for (let i = 1; ; i++) {
       if (!(`esc${i}_minutes` in record) && !(`esc${i}_recipients` in record)) break
       const rawDuration = record[`esc${i}_minutes`]
@@ -269,13 +315,36 @@ export async function parseUpload(
         )
         continue
       }
-      escalations.push({ afterMinutes, recipients })
+      escalations.push(escalationFromMinutes(afterMinutes, recipients))
     }
 
     const status = String(record.status ?? '').trim().toLowerCase()
+    // Explicit Base columns win; empty base cells fall back to seeding the
+    // base from level-1 recipients (same rule as legacy-config migration).
+    // The occurrence value is ALWAYS recalculated from the duration — the
+    // sheet's "Base Occurrence Value" column is informational and ignored.
+    const baseRecipients = String(record.baseRecipients ?? '')
+      .split(/[;,]/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    const hasExplicitBase = baseRecipients.length > 0
+    let base: SensorAlertEntry['base'] | null = null
+    if (hasExplicitBase) {
+      const minutes = parseDurationValue(record.baseDuration) ?? DEFAULT_BASE_TIME
+      const condition = escalationFromMinutes(minutes, baseRecipients)
+      base = {
+        occValue: occFromDuration(condition.time, condition.timeFormat),
+        time: condition.time,
+        timeFormat: condition.timeFormat,
+        recipients: baseRecipients,
+      }
+    } else if (escalations[0] && escalations[0].recipients.length > 0) {
+      base = defaultBase([...escalations[0].recipients])
+    }
     const entry: SensorAlertEntry = {
       enabled: status === 'enabled' || status === 'true' || status === 'on',
       escalations,
+      ...(base ? { base } : {}),
     }
 
     const pair = device.thresholds[sensor]
@@ -288,7 +357,7 @@ export async function parseUpload(
       result.thresholdDiffs.push({ devName, ...thresholdDiff })
     }
 
-    result.rows.push({ devID, sensor, entry, thresholdDiff })
+    result.rows.push({ devID, sensor, entry, hasExplicitBase, thresholdDiff })
   }
 
   return result

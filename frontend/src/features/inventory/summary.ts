@@ -1,7 +1,7 @@
 import type { CbmSensorKey } from '../../config/cbm'
 import type { DeviceInventoryRow } from '../../services/cbmParser'
 import type { SensorAlertEntry } from '../../services/alertConfig'
-import { hasEscalation, rowIssues } from './validation'
+import { isConfiguredBase, rowIssues } from './validation'
 
 /**
  * KPI numbers for the summary cards. Scoped to the selected sensor and
@@ -29,7 +29,8 @@ export function computeSummary(
   }
   for (const row of rows) {
     const entry = getEntry(row.devID, sensor)
-    const configured = hasEscalation(entry)
+    // Configured = a trigger-creating policy (base notification present).
+    const configured = isConfiguredBase(entry.base)
     if (configured) summary.configured++
     if (configured && !entry.enabled) summary.disabled++
     const issues = rowIssues(row, entry, sensor)

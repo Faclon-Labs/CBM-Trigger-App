@@ -8,11 +8,11 @@ import { findDevices, type RawDevice } from './devices'
  * ("Filter 1") and whose children are the actual monitored devices.
  *
  * Asset → children linkage uses a CUSTOM platform endpoint (spec provided
- * by the user; not in the MCP function registry):
- *   GET /account/map/cimconAssetsMap/getChildrenDevices/{faclonAssetId}
- *   → { success, data: { faclonAssetId, devices: string[] } }
- * A batch variant (all assets in one request) is planned; when its spec
- * arrives, only fetchChildrenDevicesForAssets changes.
+ * by the user; not in the MCP function registry). BATCH form (2026-08-14):
+ *   GET /account/map/cimconAssetsMap/getChildrenDevices/{id1,id2,...}
+ *   → { success, data: [{ faclonAssetId, devices: string[] }, ...] }
+ * A single id still returns the legacy single-object `data` — both shapes
+ * are tolerated.
  */
 export interface CbmAsset {
   assetId: string
@@ -22,12 +22,15 @@ export interface CbmAsset {
   childDeviceIds: string[]
 }
 
+interface ChildrenEntry {
+  faclonAssetId: string
+  devices: string[]
+}
+
 interface ChildrenDevicesResponse {
   success: boolean
-  data: {
-    faclonAssetId: string
-    devices: string[]
-  }
+  /** Array for comma-separated batch requests; single object for one id. */
+  data: ChildrenEntry[] | ChildrenEntry
 }
 
 /** All asset entries: prefix search + the master asset (which may not match). */
@@ -41,37 +44,43 @@ export async function fetchAssets(): Promise<RawDevice[]> {
   return byPrefix
 }
 
-async function fetchChildrenDevices(assetId: string): Promise<string[]> {
-  const response = await api.get<ChildrenDevicesResponse>(
-    `/account/map/cimconAssetsMap/getChildrenDevices/${encodeURIComponent(assetId)}`,
-  )
+/** Ids per batch request — keeps the URL comfortably under length limits. */
+const CHILDREN_BATCH_SIZE = 50
+
+async function fetchChildrenBatch(assetIds: string[]): Promise<ChildrenEntry[]> {
+  const path = `/account/map/cimconAssetsMap/getChildrenDevices/${assetIds
+    .map(encodeURIComponent)
+    .join(',')}`
+  const response = await api.get<ChildrenDevicesResponse>(path)
   if (!response.success) {
-    throw new Error(`getChildrenDevices returned success: false for ${assetId}`)
+    throw new Error('getChildrenDevices returned success: false')
   }
-  return response.data.devices ?? []
+  // Batch → array; legacy single-id → one object. Tolerate both.
+  return Array.isArray(response.data) ? response.data : [response.data]
 }
 
-const CHILDREN_CONCURRENCY = 8
-
 /**
- * Asset → child-device linkage for every asset. The single seam for the
- * upcoming batch endpoint — currently one request per asset (concurrency-
- * limited); a failed asset resolves to an empty child list.
+ * Asset → child-device linkage for every asset, via the BATCH endpoint
+ * (comma-separated ids, chunked). A failed chunk resolves its assets to
+ * empty child lists rather than failing the whole load.
  */
 export async function fetchChildrenDevicesForAssets(
   assetIds: string[],
 ): Promise<Map<string, string[]>> {
   const result = new Map<string, string[]>()
-  let cursor = 0
-  const worker = async () => {
-    while (cursor < assetIds.length) {
-      const assetId = assetIds[cursor++]
-      result.set(assetId, await fetchChildrenDevices(assetId).catch(() => []))
+  const chunks: string[][] = []
+  for (let i = 0; i < assetIds.length; i += CHILDREN_BATCH_SIZE) {
+    chunks.push(assetIds.slice(i, i + CHILDREN_BATCH_SIZE))
+  }
+  const responses = await Promise.all(
+    chunks.map((chunk) => fetchChildrenBatch(chunk).catch(() => [] as ChildrenEntry[])),
+  )
+  for (const [index, entries] of responses.entries()) {
+    for (const assetId of chunks[index]) result.set(assetId, [])
+    for (const entry of entries) {
+      if (entry?.faclonAssetId) result.set(entry.faclonAssetId, entry.devices ?? [])
     }
   }
-  await Promise.all(
-    Array.from({ length: Math.min(CHILDREN_CONCURRENCY, assetIds.length) }, worker),
-  )
   return result
 }
 

@@ -360,6 +360,107 @@
   position: relative;
 }
 
+/* ── View tabs (Devices | Grouped) — Chrome-tab style above the table ── */
+
+.view-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 8px 16px 0;
+  border-bottom: 1px solid var(--border-gray-subtle, #e4e4e7);
+}
+
+.view-tab {
+  padding: 7px 18px;
+  margin-bottom: -1px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  background: none;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-default-secondary, #5f5f66);
+  cursor: pointer;
+}
+
+.view-tab:hover {
+  background: var(--surface-raised, #f4f4f5);
+}
+
+.view-tab.is-active {
+  background: var(--surface-default, #fff);
+  border-color: var(--border-gray-subtle, #e4e4e7);
+  border-bottom: 1px solid var(--surface-default, #fff);
+  color: var(--text-accent-blue, #1d4ed8);
+  font-weight: 600;
+}
+
+/* Grouped view: cluster identity cell + Mixed slot marker. */
+.group-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+}
+
+.group-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-default-primary, #18181b);
+}
+
+.group-count {
+  font-size: 11px;
+  color: var(--text-default-tertiary, #a1a1aa);
+}
+
+.esc-card.esc-mixed {
+  justify-content: center;
+  align-items: center;
+  border: 1px dashed var(--border-gray-strong, #d4d4d8);
+  color: var(--text-default-tertiary, #a1a1aa);
+  font-size: 12px;
+  font-style: italic;
+}
+
+/* Excel-style value filter on the limit sub-headers: the funnel icon is
+   hidden until the header is hovered, and stays visible while a value
+   filter is applied (blue tint). */
+.col-limit-sub .header-filter-trigger {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.col-limit-sub:hover .header-filter-trigger,
+.col-limit-sub .header-filter-trigger:focus-within,
+.col-limit-sub .header-filter-trigger.is-active {
+  opacity: 1;
+}
+
+.header-filter-trigger.is-active {
+  color: var(--text-accent-blue, #1d4ed8);
+}
+
+.header-filter-trigger.is-active button {
+  color: var(--text-accent-blue, #1d4ed8);
+  background: var(--surface-accent-blue-subtle, #eef4ff);
+  border-radius: var(--radius-4, 4px);
+}
+
+/* Base Limit: the trigger's own notification, before the escalation chain. */
+.inventory-table th.col-base {
+  text-align: center;
+  vertical-align: middle;
+}
+
+.col-base {
+  min-width: 150px;
+  position: relative;
+}
+
+.base-card .esc-level {
+  background: var(--surface-accent-blue-subtle, #eef4ff);
+}
+
 /* Chevron connector: the escalation chain reads as a progression. */
 .col-escalation.has-next::after {
   content: '›';
