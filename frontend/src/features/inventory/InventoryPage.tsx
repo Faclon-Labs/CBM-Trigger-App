@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Button } from '@faclon-labs/design-sdk/Button'
 import { Divider } from '@faclon-labs/design-sdk/Divider'
-import { Modal, ModalHeader, ModalBody, ModalFooter } from '@faclon-labs/design-sdk/Modal'
 import { useDeviceInventory } from '../../hooks/useDeviceInventory'
 import { useInventoryFilters } from '../../hooks/useInventoryFilters'
 import { useAlertConfig } from '../../hooks/useAlertConfig'
@@ -33,7 +32,7 @@ import { BulkActionBar } from './BulkActionBar'
 import { BulkEscalationModal } from './BulkEscalationModal'
 import { ImportWizardModal } from './ImportWizardModal'
 import { DeviceDrawer } from './DeviceDrawer'
-import { isConfiguredBase, isConfiguredLevel } from './validation'
+import { boundsFor, isConfiguredBase, isConfiguredLevel } from './validation'
 import './inventory.css'
 import './inventory-table.css'
 
@@ -45,7 +44,6 @@ export function InventoryPage() {
     lastSavedAt,
     pendingCount,
     retrySync,
-    purgeSyncedTriggers,
     getEntry,
     setEnabled,
     setBase,
@@ -62,7 +60,6 @@ export function InventoryPage() {
     areaOptions,
     assetTypeOptions,
     limitOptions,
-    activeCount,
   } = useInventoryFilters(rows, assetAreaOptions, getEntry)
 
   /** Toggle a value in the Warning/Critical column's Excel-style filter. */
@@ -78,7 +75,6 @@ export function InventoryPage() {
   const selection = useRowSelection(filtered)
   const [bulkOpen, setBulkOpen] = useState(false)
   const [bulkEscalationOpen, setBulkEscalationOpen] = useState(false)
-  const [purgeOpen, setPurgeOpen] = useState(false)
   const [contacts, setContacts] = useState<Contact[]>([])
   const [drawerDevID, setDrawerDevID] = useState<string | null>(null)
   // Escalation columns: the user's explicitly requested column count.
@@ -270,19 +266,17 @@ export function InventoryPage() {
     )
   }
 
+  /** Strictest ordering window for a slot across the current selection. */
+  const bulkSlotBounds = (target: 'base' | number) =>
+    boundsFor(
+      selectedRows.map((r) => getEntry(r.devID, filters.sensor)),
+      target,
+    )
+
   const bulkApplySlot = (target: 'base' | number, value: BaseNotification | EscalationLevel) => {
     applySlotToDevices(selectedRows, target, value)
     setBulkEscalationOpen(false)
   }
-
-  /** Engine triggers the app currently tracks (purge action + count). */
-  const syncedTriggerCount = useMemo(() => {
-    let count = 0
-    for (const sensors of Object.values(config.triggers ?? {}))
-      for (const channels of Object.values(sensors))
-        for (const levels of Object.values(channels ?? {})) count += Object.keys(levels).length
-    return count
-  }, [config.triggers])
 
   const deviceGroups = useMemo(
     () => (viewMode === 'grouped' ? computeDeviceGroups(filtered, getEntry, filters.sensor) : []),
@@ -336,42 +330,8 @@ export function InventoryPage() {
         lastSavedAt={lastSavedAt}
         onRetrySync={retrySync}
         onOpenImport={() => setBulkOpen(true)}
-        syncedTriggerCount={syncedTriggerCount}
-        onPurgeTriggers={() => setPurgeOpen(true)}
       />
 
-      {purgeOpen && (
-        <Modal
-          isOpen
-          size="Small"
-          onClose={() => setPurgeOpen(false)}
-          header={
-            <ModalHeader
-              title={`Delete all ${syncedTriggerCount} synced triggers?`}
-              onClose={() => setPurgeOpen(false)}
-            />
-          }
-          footer={
-            <ModalFooter
-              primaryAction={
-                <Button
-                  color="Negative"
-                  label="Delete all"
-                  onClick={() => {
-                    purgeSyncedTriggers()
-                    setPurgeOpen(false)
-                  }}
-                />
-              }
-              secondaryAction={
-                <Button variant="Secondary" label="Cancel" onClick={() => setPurgeOpen(false)} />
-              }
-            />
-          }
-        >
-          <ModalBody bodyText="Removes every trigger this app created from the IOsense platform and disables all policies here. Your configured limits, recipients and escalations stay in the app as drafts — re-enabling a device recreates its triggers." />
-        </Modal>
-      )}
 
       <SummaryCards
         summary={summary}
@@ -386,7 +346,8 @@ export function InventoryPage() {
           clearFilters={clearFilters}
           areaOptions={areaOptions}
           assetTypeOptions={assetTypeOptions}
-          activeCount={activeCount}
+          viewMode={viewMode}
+          onViewModeChange={setViewMode}
         />
         <Divider variant="Subtle" />
 
@@ -401,26 +362,6 @@ export function InventoryPage() {
 
         {status === 'ready' && (
           <>
-            <div className="view-tabs" role="tablist" data-testid="view-tabs">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={viewMode === 'devices'}
-                className={`view-tab${viewMode === 'devices' ? ' is-active' : ''}`}
-                onClick={() => setViewMode('devices')}
-              >
-                Devices
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={viewMode === 'grouped'}
-                className={`view-tab${viewMode === 'grouped' ? ' is-active' : ''}`}
-                onClick={() => setViewMode('grouped')}
-              >
-                Grouped
-              </button>
-            </div>
             {rows.length === 0 ? (
               <div className="inventory-state" data-testid="inventory-empty">
                 <EmptyState
@@ -531,6 +472,7 @@ export function InventoryPage() {
         count={selection.selected.size}
         sensorLabel={CBM_CONFIG.sensors[filters.sensor].label}
         contacts={contacts}
+        boundsForSlot={bulkSlotBounds}
         onApply={bulkApplySlot}
         onClose={() => setBulkEscalationOpen(false)}
       />

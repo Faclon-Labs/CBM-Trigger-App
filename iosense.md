@@ -1,48 +1,60 @@
-# IOsense API tracking — CBM Trigger Management
+# IOsense API usage — CBM Trigger Management
 
-Base URL: `https://connector.iosense.io/api` (dev: Vite proxy `/iosense-api`).
-Headers on every call (via `frontend/src/services/iosense/api.ts`):
-`Authorization` (verbatim, already `Bearer `-prefixed), `organisation: https://iosense.io`, `ngsw-bypass: true`. `Content-Type` only when a body is sent.
+Every request goes through the single wrapper in
+`frontend/src/services/iosense/api.ts` (`api.get/post/put/delete`). The token is sent
+verbatim in `Authorization` (the platform issues it already prefixed with `Bearer `) plus
+an `organisation` header; base URL and organisation come from `.env`
+(`VITE_IOSENSE_BASE_URL`, `VITE_IOSENSE_ORGANISATION`). Never call `fetch` directly.
 
-MCP server used this session: `iosense-sdk-beta` (staging was unreachable).
+## Auth
 
-## functionIDs in use
+| What | Endpoint | Used by |
+| --- | --- | --- |
+| SSO token exchange (`?token=` one-time code → JWT) | `GET /iosense-api/retrieve-sso-token/{token}` | `src/auth/` |
 
-| functionID | Endpoint | Called from | Purpose |
-|---|---|---|---|
-| `validateSSOToken` | `GET /retrieve-sso-token/{token}` | `frontend/src/auth/sso.ts` | Exchange one-time SSO token (from `?token=`) for a Bearer JWT at bootstrap. Single-use, ~60s TTL — exchanged exactly once (module-load URL capture + ref-guarded effect). |
-| `findUserDevices` | `PUT /account/devices/{skip}/{limit}` | `frontend/src/services/devices.ts` (`findDevices`, `fetchDevicesByIds`), `frontend/src/services/assets.ts` (`fetchAssets`) | Used twice per load: (1) enumerate assets via `search.devID: ["FLVA_"]` + master `ST65_ASSET`; (2) fetch child devices by exact devID list (chunked **100** = page size, results filtered back to exact matches since search is partial-match OR). `skip` is a 1-based page number; devices array at `response.data.data`. **The list response inlines `properties[]`** (thresholds per sensor, asset "Filter 1" areas) — user-confirmed from live payloads 2026-08-06; the MCP spec's response table omits this field. This is the SOLE metadata source (mandatory to fill). |
-| ~~`getDeviceSpecificMetadata`~~ | ~~`GET /account/ai-sdk/metaData/device/{devID}`~~ | **REMOVED** (2026-08-06) | Deleted from the app entirely — filling `properties[]` on devices is mandatory, and `findUserDevices` list responses inline them, so the per-device fetch (and its fallback) is gone. Threshold format (confirmed 2026-08-04): `properties[]` one entry per sensor, e.g. `{ propertyName: "Velocity", propertyValue: "Warning:4.5,Critical:11.2" }`. Tests fail loudly (counting 500-stub) if any code path ever calls it again. |
-| *(custom — not in MCP registry)* `getChildrenDevices` | `GET /account/map/cimconAssetsMap/getChildrenDevices/{id1,id2,…}` | `frontend/src/services/assets.ts` (`fetchChildrenDevicesForAssets`) | Asset → child device linkage, **BATCH form (user-provided 2026-08-14)**: comma-separated asset ids → `{ success, data: [{ faclonAssetId, devices: string[] }, …] }` (single id still returns the legacy single-object `data`; both shapes tolerated). Chunked at 50 ids per request (URL length); a failed chunk resolves to empty child lists. Load = 1 assets page + ceil(assets/50) children calls + ceil(devices/100) device pages. |
-| *(custom — not in MCP registry)* contact groups | `GET /account/groupContact/fetch` | `frontend/src/services/contactGroups.ts` (`fetchContactGroups`) | Named contact clusters `{_id, title, contacts: [FULL contact docs]}` for one-click recipient selection (Chrome-tab "Contacts \| Groups" switcher in the picker). Group members are MERGED into the page's contact list (`mergeContacts`) so recipients picked via a group resolve in trigger payloads even when absent from /account/contact. Failure → empty list, tab hidden. Spec provided by the user (2026-08-10). |
-| *(custom — not in MCP registry)* contacts | `GET /account/contact` | `frontend/src/services/contacts.ts` (`fetchContacts`) | Recipient picker for escalations: `{ success, data: [{ _id, name: {first,last}, emails: [..] }] }`. Contacts without an email are excluded; the first email is stored in escalation `recipients`. Spec provided by the user (2026-08-05). |
-| `getUserConfigByType` | `GET /account/processFlow/byType/AISDK` | `frontend/src/services/alertConfig.ts` (`loadAlertConfig`) | Reads the AISDK user-config document; alert config lives under `config.cbmAlerts` (`{ version, devices: { [devID]: { [sensor]: { enabled, escalations: [{afterMinutes, recipients[]}], thresholdOverride?: {warning?, critical?}, lastModified?: {at} } } } }`). `thresholdOverride` (2026-08-07) = MANUAL limits entered in-app; effective limit = override ?? device-metadata `properties[]` value (the future breach engine must use the effective value). `lastModified` is stamped on every edit; the loader sanitizes unknown/legacy shapes. Other keys in the doc are preserved on write. |
-| `addUserConfig` | `POST /account/userConfig` | `frontend/src/services/alertConfig.ts` (`saveAlertConfig`) | Creates the AISDK config document on first save (title "CBM Alert Management"). |
-| `updateUserConfig` | `PUT /account/userConfig/{id}` | `frontend/src/services/alertConfig.ts` (`saveAlertConfig`) | Debounced (~800ms) persistence of Status toggles, escalation edits and Excel bulk applies. |
-| *(custom — not in MCP registry)* notifexp create | `POST /account/notifexp` | `frontend/src/services/triggers.ts` (`createTrigger`) | Trigger-engine CREATE, escalationMatrix included. Response `{ success, data: {full stored doc with _id} }`; the `_id` is stored (see below); on `success:false` the `errors[]` text is surfaced verbatim. The create validator is STRICT: `state` and `escalationType` are stripped from the POST body (extras → "Invalid data"; the server derives `escalationType`). **escalationMatrix `title`/`message`/`description` must match a CHARACTER WHITELIST — letters, digits, spaces, `-` `.` `,` `_` only; `/ ( ) : —` etc. → "Invalid data"** (probe-bisected live 2026-08-18 — this was the cause of EVERY escalation-bearing create failure; `sanitizeMatrixText` enforces it, e.g. "mm/s"→"mm-s"). Top-level fields are EXEMPT (parens/brackets/em-dash fine — titles keep `Sensor (Severity) [devID]`). There is NO occ cap anywhere (matrix occValue 720 accepted live). The engine enforces unique trigger TITLES account-wide; with `[devID]` titles a duplicate can only be an unmanaged orphan of ours → actionable warning, never a fallback duplicate. All app triggers carry `tags:["hidden"]` → hidden from the platform trigger page (user-requested 2026-08-18). Payload contract in `buildTriggerPayload` (operator 2 = greater; `nType: "borderCross"`; base `selectedContacts` = FULL platform contact objects with `name` flattened to a string; `escalationMatrix[].condition = {occValue, timeFormat: "minute"\|"hour", time}`). |
-| *(custom — not in MCP registry)* notifexp toggle | `GET /account/notifexp/{id}` | `frontend/src/services/triggers.ts` (`setTriggerState`, `updateTrigger`) | **Enable/disable = the platform UI's own toggle (cURL-confirmed)**: the GET FLIPS `state` and echoes the FULL stored doc — `setTriggerState` reads the echoed state and re-flips if the first flip landed wrong (deterministic). The echoed doc is also the body source for in-place PUT updates. **A DELETED id answers 200 {success:false}, NOT a 404** (observed live 2026-08-19): both forms are treated as a ghost — the ref is cleared with a warning and the trigger is recreated when the policy is enabled (same sync pass via the dirty re-run, or on the next enable). Refs track the last-set state (`cbmAlerts.triggers[..].state`). |
-| *(custom — not in MCP registry)* notifexp update | `PUT /account/notifexp` | `frontend/src/services/triggers.ts` (`updateTrigger`) | **In-place content edit, id stable (probe-proven 2026-08-18)**: the body must be the FULL STORED DOC — server fields (`devTypeID`, `orgHostName`, `orgName`, `added_by`, `thresFactor`, …) included — with edits applied; a lean create-shape body falls through to create-and-collide ("An trigger already exists with this title" — the cause of every earlier PUT failure). Flow: GET `/{id}` (echoes the doc; side effect: state flips) → overlay the app-owned fields (`UPDATE_FIELDS`) → PUT → **PUT IGNORES `state`** (stored state survives), so `setTriggerState` restores the desired state afterwards (≈3 calls/edit). Matrix string whitelist applies to PUT too. On failure the sync falls back to DELETE + re-create. |
-| *(custom — not in MCP registry)* notifexp delete | `DELETE /account/notifexp/{id}` | `frontend/src/services/triggers.ts` (`deleteTrigger`) | Deletes an engine trigger — used when a policy is DECONFIGURED (base/limits/channel/device removed), by the purge, and as the fallback when an in-place PUT fails (e.g. ghost id). 404 = success. The platform 500s deleting an already-gone trigger (live 2026-08-10) → on a 500 the app probes with a PAIRED GET (the GET toggles state, so a second GET restores it when the trigger exists) and treats a missing trigger as deleted. There is NO list endpoint: the app stores every id it creates under `config.cbmAlerts.triggers[devID][sensor][channel][severity] = {id, hash, state}` and diffs by content-hash + tracked state (`triggerSync.ts`) so unchanged policies cost zero calls. |
-| `getAllEventCategory` | `GET /account/event` | `frontend/src/services/eventCategories.ts` | Resolves trigger `eventTags` at runtime by category name — TOLERANT matching (2026-08-10): exact name first, then alias spellings ("Aceleration"/"Acceleration" both accepted — accounts differ), then case/punctuation-insensitive. A missing category correlates with the engine rejecting the create as "Invalid data" (observed live on acceleration channels) — the sync warning now names the expected category so it can be created in ENMS. Cached per session. |
-| `getLastDPsofDevicesAndSensorCalibrated` | `PUT /account/deviceData/getLastDPsofDevicesAndSensorProcessed` | `frontend/src/services/triggerSync.ts` (`fetchLastValues`) | One batched call per sync run fills each new/updated trigger's `scope: { "<devID>_<channel>": "<lastValue>" }`; missing datapoint → "0". |
+## Inventory (read-only)
 
-## Live-value sensor channels (for the upcoming alert evaluation)
+| functionID / purpose | Endpoint | Used by |
+| --- | --- | --- |
+| `findUserDevices` — CBM devices + inlined `properties` (limits, area) | `POST /account/devices/` | `services/devices.ts` |
+| Asset → child device map | `GET /account/map/cimconAssetsMap/getChildrenDevices/{assetId}` | `services/assets.ts` |
+| `getAllEventCategory` — ENMS categories resolved to `eventTags` | `GET /account/event` | `services/eventCategories.ts` |
+| `getLastDPsofDevicesAndSensorCalibrated` — last reading per device+sensor (trigger `scope`); chunked at 100 pairs | `POST /account/deviceData/getLastDPsofDevicesAndSensorProcessed` | `services/triggerSync.ts` |
+| Account contacts (recipient picker + trigger `selectedContacts`) | `GET /account/contact` | `services/contacts.ts` |
+| Contact groups (merged into contacts so group-only members resolve) | `POST /account/groupContact/fetch` | `services/contactGroups.ts` |
 
-Per user (2026-08-04), breach detection compares live values on these channels against the metadata limits above: Velocity `D35/D37/D131` · Acceleration `D39/D129/D137` · Noise `D136` · Temperature `D127`. Mapped in `frontend/src/config/cbm.ts` (`sensors.*.sensorIds`). Asset type is derived from device-name keywords: Motor → Electrical; Fan/Pump/Voith → Mechanical.
+## Alert config persistence (configType `AISDK`, key `config.cbmAlerts`)
 
-## Trigger-engine sync (2026-08-07 — replaces the planned backend worker)
+| functionID | Endpoint | Used by |
+| --- | --- | --- |
+| `getUserConfigByType` | `GET /account/processFlow/byType/AISDK` | `services/alertConfig.ts` |
+| `addUserConfig` | `POST /account/userConfig` | `services/alertConfig.ts` |
+| `updateUserConfig` | `PUT /account/userConfig/{docId}` | `services/alertConfig.ts` |
 
-The platform trigger engine does breach detection + delivery; the app translates policies into engine documents after every successful config save (never on load). Rules:
-- Desired trigger = enabled entry AND configured **base** (recipients + occValue — the "Base Limit" column; escalations alone create nothing) × each live channel present on the device (velocity D35/D37/D131 etc.) × each severity with a finite effective limit (override ?? metadata). Two severities → e.g. one device+D35 = 2 triggers (Warning 4.5, Critical 11.2).
-- `useAlertConfig` → `requestSync()` → `triggerSync.reconcile()`: hash-diff against stored refs → create (POST, matrix included) / edit (in-place GET+PUT+state-restore, id stable; DELETE+POST only as fallback) / state flip (toggle GET) / delete (DELETE). **Engine writes run STRICTLY SERIAL with 3-attempt backoff retry** — the notifexp backend throws transient "MongooseError: Cannot set a document's session to a session that has ended" under concurrent writes (observed live 2026-08-10); duplicate-title errors are permanent and never retried. Successful ids are ALWAYS written back to `cbmAlerts.triggers` (quiet save) even on partial failure; remaining failures retry on the next save. Sync status/warnings surface in the PageHeader indicator (click = retry).
-- The app model mirrors the engine payload 1:1: `base {occValue, recipients}` ↔ base `selectedContacts`+`occValue`; `escalations[] {occValue, time, timeFormat, recipients}` ↔ `escalationMatrix[].condition`. Legacy `{afterMinutes}` configs migrate on load (60-divisible → hours; occValue mirrors time; base seeded from L1 recipients with occValue 100).
-- **Bulk scale (2026-08-10)**: per-op progress in the header ("Syncing triggers 42/400…"); trigger ids flushed to the config every 10 completed ops (a closed tab orphans ≤10, not the run) via a serialized quiet-save chain; `beforeunload` warns while a run is live; scope lastDP calls chunked at 100 pairs; **load-time pending-drift detection** — after rows+contacts+config load, the app diffs policies vs stored refs READ-ONLY (fresh accounts skip even the category GET) and shows "N trigger updates pending — Sync now"; engine writes NEVER happen on load without that click (or a normal save). `fetchDevicesByIds` dedupes across chunks (findUserDevices partial-match can return "FLVM_B1000" for a "FLVM_B100" request — duplicated rows at scale otherwise).
-- **Duration-driven occurrence values (2026-08-10, user-explained account fact)**: data polls every **10 seconds** (`POLL_INTERVAL_SECONDS` in cbm.ts) → `occValue = durationSeconds / 10` (30 min = 180 occ). occ is DERIVED EVERYWHERE and never user-edited: base + escalation editors take a duration (min/hr) and show "≈ N occurrences" as a hint; the sanitizer recomputes occ on load (auto-migrating old configs where occ mirrored time or was typed manually); default base duration = 30 min.
-- **Email templates v4** (the platform composes the subject as "ALERT: {title} {devName}" — it appends the device name ITSELF, confirmed live 2026-08-10): title `"{channelSensorName} ({Severity})"` with NO device name (channel id in [brackets] only if a sibling channel shares the display name); message `"{channelSensorName} crossed the {severity} limit of {limit} {unit} — above for more than {duration}"`; escalation matrix titles `"{title} {1st|2nd|…} Escalation"`. **Duplicate-title fallback**: the unique-title rule's scope (per-device vs account-wide) is unconfirmed — if a create is rejected with "already exists", it retries ONCE with `" — {devName}"` appended (alert survives; subject shows the devName twice for that trigger only) and surfaces a warning. Verify on the live account whether two devices can share a clean title.
-- Excel: **"Base Duration (min/hr)"** (editable) + "Base Recipients" (editable) + **"Base Occurrence Value" (LOCKED, informational — recalculated from the duration on upload, never read)**. Explicit base columns WIN; empty base cells seed from L1 recipients at 30 min; a file without explicit base keeps a device's already-configured base.
-- Tests: `tests/tmp-triggers.mjs` (40) + `tests/tmp-scale.mjs` (13: pending→click→serial 48-op run with progress/incremental flush/beforeunload; 220-op run with lastDP chunking) + notifexp/event/lastDP stubs (with `notifexpDelayMs` + in-flight gauge) in `tests/stub-routes.mjs`.
+The AISDK document is shared with other apps — only `config.cbmAlerts` is rewritten, the
+rest of the document is preserved.
 
-## Pending (next phases)
+## Trigger engine (custom endpoints, cURL-proven — not in the MCP registry)
 
-- **Real-account e2e for BULK trigger writes** (credential-gated): bulk-upload a sheet covering many devices, watch the serial run complete, spot-check triggers in the platform UI; verify the 8 event-category names exist on the account.
-- `CBM_CONFIG` has no remaining placeholders (severity codes filled 2026-08-07 with event-category name parts).
+| Operation | Endpoint | Notes |
+| --- | --- | --- |
+| Create | `POST /account/notifexp` | Returns `data._id`. Body must NOT contain `state` or `escalationType` (strict validator → "Invalid data"). |
+| Update (in place) | `PUT /account/notifexp` | Body is the FULL stored doc with edits applied; a lean body falls through to create-and-collide. `state` is ignored by PUT. |
+| Read / toggle | `GET /account/notifexp/{id}` | **Non-idempotent**: FLIPS `state` and echoes the full doc. `setTriggerState` re-flips when needed. A deleted id answers 200 + `success:false`. |
+| Delete | `DELETE /account/notifexp/{id}` | Already-deleted ids can answer 500 — verified with a GET before rethrowing. |
+
+There is **no list endpoint**: every created id is stored in `config.cbmAlerts.triggers`
+(`devID → sensor → channel → severity → {id, hash, state}`) and persisted immediately
+after each create, so an interrupted run can strand at most one trigger.
+
+### Payload rules worth remembering (`services/triggers.ts`)
+
+- `occValue` is DERIVED from the breach duration at the 10s poll rate — never user-typed.
+- `nType`: `borderCross` = alert once, `alwaysAlert` = alert while breached. Only
+  `borderCross` is cURL-proven from this app; the mapping lives in the `N_TYPE` constant.
+- A slot may be split per severity, so the warning and critical triggers of one device can
+  carry different `occValue` (and `nType`).
+- `escalationMatrix[].title/message/description` must match the engine's character
+  whitelist (letters, digits, space, `-`, `.`, `,`, `_`); `sanitizeMatrixText` enforces it.
+- `TRIGGER_BUILDER_VERSION` is part of the config hash — bump it only when the payload
+  mapping changes for existing triggers, since it forces a re-sync of every tracked slot.

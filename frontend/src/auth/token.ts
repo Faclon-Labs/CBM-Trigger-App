@@ -15,8 +15,3 @@ export function setStoredToken(token: string): void {
 export function clearStoredToken(): void {
   localStorage.removeItem(STORAGE_KEY)
 }
-
-/** The header value IS the stored token, verbatim. */
-export function toAuthorizationHeader(token: string): string {
-  return token
-}

@@ -42,13 +42,10 @@ check('missing escalation filter', (await rowCount()) === 1, `rows=${await rowCo
 const name = await page.locator('tbody tr td.col-device').first().textContent()
 check('missing = Drive Motor A1811', name?.includes('Drive Motor A1811') === true, name ?? '')
 
-// Only Enabled switch on top → still 1 (A1811 enabled)
-await page.locator('.filter-switch').click()
-check('enabled-only + missing', (await rowCount()) === 1, `rows=${await rowCount()}`)
-
-// Reset restores all, sensor preserved
-await page.getByRole('button', { name: 'Reset Filters' }).click()
-check('reset restores rows', (await rowCount()) === 4, `rows=${await rowCount()}`)
+// Clear all (chip at the end of the active filters) restores everything,
+// sensor preserved — it replaced the old Reset Filters button.
+await page.getByTestId('active-filters').getByRole('button', { name: 'Clear all' }).click()
+check('clear all restores rows', (await rowCount()) === 4, `rows=${await rowCount()}`)
 const sensorValue = await page.getByRole('combobox', { name: 'Sensor' }).inputValue()
 check('sensor preserved on reset', sensorValue.includes('Velocity'), sensorValue)
 

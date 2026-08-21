@@ -7,12 +7,15 @@ import type { BaseNotification } from '../../services/alertConfig'
 import type { Contact } from '../../services/contacts'
 import { EscalationEditor } from './EscalationEditor'
 import { usePolicyDraft } from './escalationDraft'
+import type { SeverityBounds } from './validation'
 
 export interface BasePopoverTarget {
   devID: string
   devName: string
   sensorLabel: string
   current: BaseNotification | null
+  /** Duration windows (shared + per severity) set by the neighbours. */
+  bounds?: SeverityBounds
 }
 
 interface BasePopoverProps {
@@ -40,7 +43,7 @@ function BasePopoverPanel({
   onRemove,
   onClose,
 }: BasePopoverProps & { target: BasePopoverTarget }) {
-  const draft = usePolicyDraft({ mode: 'base', base: target.current })
+  const draft = usePolicyDraft({ mode: 'base', base: target.current, bounds: target.bounds })
   const panelRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {

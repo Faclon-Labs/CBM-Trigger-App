@@ -13,7 +13,6 @@ import {
 import {
   applyRefUpdates,
   notifyConfigLoaded,
-  purgeAllTriggers,
   registerConfigBridge,
   requestSync,
   type TriggerRefUpdate,
@@ -104,19 +103,20 @@ export function useAlertConfig() {
   // ops, and overlapping userConfig PUTs could land out of order.
   const quietSaveChain = useRef(Promise.resolve())
 
-  const applyTriggerRefs = useCallback((updates: TriggerRefUpdate[]) => {
-    if (updates.length === 0) return
+  const applyTriggerRefs = useCallback((updates: TriggerRefUpdate[]): Promise<void> => {
+    if (updates.length === 0) return Promise.resolve()
     const merged = applyRefUpdates(latest.current, updates)
     latest.current = merged
     setConfig(merged)
-    if (!saveTimer.current) {
-      // Chained + reading latest at execution time: saves never overlap and
-      // consecutive flushes coalesce into the newest state. Failure is
-      // tolerable: refs stay in memory and persist on the next user save.
-      quietSaveChain.current = quietSaveChain.current
-        .then(() => saveAlertConfig(latest.current))
-        .catch(() => {})
-    }
+    // Chained + reading latest at execution time: saves never overlap and
+    // consecutive flushes coalesce into the newest state. Failure is
+    // tolerable: refs stay in memory and persist on the next user save.
+    // The promise is returned so the sync can WAIT for a created id to be
+    // durable before it issues the next engine write.
+    quietSaveChain.current = quietSaveChain.current
+      .then(() => saveAlertConfig(latest.current))
+      .catch(() => {})
+    return quietSaveChain.current
   }, [])
 
   useEffect(() => {
@@ -268,26 +268,6 @@ export function useAlertConfig() {
     [update, markPending],
   )
 
-  /**
-   * Testing cleanup: disable every policy, then delete every tracked
-   * engine trigger. Policies stay in the app as drafts (disabled + no
-   * ref = nothing recreates until re-enabled).
-   */
-  const purgeSyncedTriggers = useCallback(() => {
-    markPending(Object.keys(latest.current.devices))
-    update((draft) => {
-      for (const [devID, sensors] of Object.entries(draft.devices)) {
-        const cleaned: typeof sensors = {}
-        for (const [sensor, entry] of Object.entries(sensors)) {
-          cleaned[sensor as keyof typeof sensors] = entry?.enabled
-            ? { ...entry, enabled: false }
-            : entry
-        }
-        draft.devices[devID] = cleaned
-      }
-    })
-    void purgeAllTriggers()
-  }, [update, markPending])
 
   return {
     config,
@@ -295,7 +275,6 @@ export function useAlertConfig() {
     lastSavedAt,
     pendingCount,
     retrySync: requestSync,
-    purgeSyncedTriggers,
     getEntry,
     setEnabled,
     setBase,

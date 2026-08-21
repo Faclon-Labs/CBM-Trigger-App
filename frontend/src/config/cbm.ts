@@ -148,11 +148,6 @@ export const CBM_CONFIG: CbmConfig = {
   },
 }
 
-/** ENMS event-category name for a sensor+severity ("Velocity Warning"). */
-export function eventCategoryName(sensor: CbmSensorKey, level: CbmLevel): string {
-  return `${CBM_CONFIG.sensors[sensor].eventCategoryBase} ${CBM_CONFIG.severity[level].code}`
-}
-
 /** All candidate category names (primary + alias spellings), in order. */
 export function eventCategoryNames(sensor: CbmSensorKey, level: CbmLevel): string[] {
   const config = CBM_CONFIG.sensors[sensor]

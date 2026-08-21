@@ -7,6 +7,7 @@ import type { EscalationLevel } from '../../services/alertConfig'
 import type { Contact } from '../../services/contacts'
 import { EscalationEditor } from './EscalationEditor'
 import { usePolicyDraft } from './escalationDraft'
+import type { SeverityBounds } from './validation'
 
 export interface EscalationPopoverTarget {
   devID: string
@@ -15,6 +16,8 @@ export interface EscalationPopoverTarget {
   /** 0-based escalation level being edited. */
   level: number
   current: EscalationLevel | null
+  /** Duration windows (shared + per severity) set by the neighbours. */
+  bounds?: SeverityBounds
 }
 
 interface EscalationPopoverProps {
@@ -48,7 +51,11 @@ function EscalationPopoverPanel({
   onRemove,
   onClose,
 }: EscalationPopoverProps & { target: EscalationPopoverTarget }) {
-  const draft = usePolicyDraft({ mode: 'level', level: target.current })
+  const draft = usePolicyDraft({
+    mode: 'level',
+    level: target.current,
+    bounds: target.bounds,
+  })
   const panelRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {

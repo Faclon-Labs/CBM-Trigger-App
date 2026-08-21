@@ -4,6 +4,8 @@ import type { DeviceInventoryRow } from './cbmParser'
 import {
   DEFAULT_BASE_TIME,
   DEFAULT_BASE_TIME_FORMAT,
+  alertTypeFor,
+  durationFor,
   durationLabel,
   isConfiguredLevel,
   occFromDuration,
@@ -35,6 +37,16 @@ import { contactByEmail, type Contact, type ContactMobile } from './contacts'
  * (matrix occValue 720 accepted on POST and PUT). There is NO list
  * endpoint — the app stores every id it creates in cbmAlerts.triggers.
  */
+
+/**
+ * Engine `nType`: how often a breached trigger notifies. 'borderCross'
+ * fires once when the limit is crossed; 'alwaysAlert' keeps alerting while
+ * the breach persists. Only 'borderCross' is cURL-proven from this app —
+ * 'alwaysAlert' comes from the endpoint contract; if the engine ever
+ * rejects it, this map is the single place to fix.
+ */
+export const N_TYPE = { once: 'borderCross', always: 'alwaysAlert' } as const
+export type NType = (typeof N_TYPE)[keyof typeof N_TYPE]
 
 /** Bump when the payload mapping changes → forces a re-sync for all. */
 export const TRIGGER_BUILDER_VERSION = 9
@@ -110,7 +122,7 @@ export interface TriggerPayload {
   checkRange: boolean
   checkCustomRange: boolean
   occValue: number
-  nType: 'borderCross'
+  nType: NType
   soundAlarmConfig: { active: boolean; alarmTone: string; alarmDurationInSec: number }
   scope: Record<string, string>
   type: number
@@ -237,9 +249,12 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
   // repeats the device name or the sensor name in brackets. The breach
   // duration comes from the base condition (occ = duration / 10s poll).
   const severityWord = severityLabel.toLowerCase()
-  const baseDuration = durationLabel(
-    entry.base ?? { time: DEFAULT_BASE_TIME, timeFormat: DEFAULT_BASE_TIME_FORMAT },
-  )
+  // Every duration below is the one THIS severity waits: a split slot
+  // makes warning and critical differ (durationFor resolves both shapes).
+  const baseCondition = entry.base
+    ? durationFor(entry.base, severity)
+    : { occValue: occFromDuration(DEFAULT_BASE_TIME, DEFAULT_BASE_TIME_FORMAT), time: DEFAULT_BASE_TIME, timeFormat: DEFAULT_BASE_TIME_FORMAT }
+  const baseDuration = durationLabel(baseCondition)
   const message = `${channelName} crossed the ${severityWord} limit of ${limit} ${unit} — above for more than ${baseDuration}`
   const description = `${channelName} above the ${severityWord} limit for more than ${baseDuration}. Auto-managed by CBM Trigger Management (${row.devID}/${channel}/${severity}) — do not edit manually.`
 
@@ -256,7 +271,8 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
       warnings.push(`${slot}: level ${levelNumber} has no resolvable recipients — level skipped`)
       continue
     }
-    const levelDuration = durationLabel(level)
+    const levelCondition = durationFor(level, severity)
+    const levelDuration = durationLabel(levelCondition)
     escalationMatrix.push({
       level: levelNumber,
       // Escalation email subject: "ALERT: {title} {ordinal} Escalation".
@@ -273,7 +289,11 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
       selectedContacts: levelContacts.resolved,
       eventTags: [],
       type: 'occurrenceWithTill',
-      condition: { occValue: level.occValue, timeFormat: level.timeFormat, time: level.time },
+      condition: {
+        occValue: levelCondition.occValue,
+        timeFormat: levelCondition.timeFormat,
+        time: levelCondition.time,
+      },
     })
   }
 
@@ -293,8 +313,8 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
     description,
     checkRange: false,
     checkCustomRange: false,
-    occValue: entry.base?.occValue ?? occFromDuration(DEFAULT_BASE_TIME, DEFAULT_BASE_TIME_FORMAT),
-    nType: 'borderCross',
+    occValue: baseCondition.occValue,
+    nType: N_TYPE[alertTypeFor(entry.base, severity)],
     soundAlarmConfig: { active: false, alarmTone: 'assets/sounds/alarm.mp3', alarmDurationInSec: 30 },
     scope: { [leftExp]: input.lastValue ?? '0' },
     type: 1,

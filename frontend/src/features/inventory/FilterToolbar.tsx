@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Activity, Factory, Settings2, Workflow, Wrench } from 'lucide-react'
 import { SearchInput } from '@faclon-labs/design-sdk/SearchInput'
-import { LinkButton } from '@faclon-labs/design-sdk/LinkButton'
 import { SelectInput } from '@faclon-labs/design-sdk/SelectInput'
 import { ActionListItem } from '@faclon-labs/design-sdk/ActionListItem'
-import { Switch } from '@faclon-labs/design-sdk/Switch'
+import { SwitchButtonGroup, SwitchButtonBase } from '@faclon-labs/design-sdk/SwitchButton'
 import { Button } from '@faclon-labs/design-sdk/Button'
 import { Tag } from '@faclon-labs/design-sdk/Tag'
 import { CBM_CONFIG, type CbmSensorKey } from '../../config/cbm'
@@ -14,13 +13,18 @@ import type {
   InventoryFilters,
 } from '../../hooks/useInventoryFilters'
 
+/** Table shape: one row per device, or one row per device cluster. */
+export type InventoryViewMode = 'devices' | 'grouped'
+
 interface FilterToolbarProps {
   filters: InventoryFilters
   setFilters: React.Dispatch<React.SetStateAction<InventoryFilters>>
   clearFilters: () => void
   areaOptions: string[]
   assetTypeOptions: string[]
-  activeCount: number
+  /** Device ↔ Cluster switch lives here (right end of the filter row). */
+  viewMode: InventoryViewMode
+  onViewModeChange: (mode: InventoryViewMode) => void
 }
 
 const CONFIG_STATUS_LABELS: Record<Exclude<ConfigStatusFilter, 'all'>, string> = {
@@ -43,7 +47,8 @@ export function FilterToolbar({
   clearFilters,
   areaOptions,
   assetTypeOptions,
-  activeCount,
+  viewMode,
+  onViewModeChange,
 }: FilterToolbarProps) {
   const [areaOpen, setAreaOpen] = useState(false)
   const searchRef = useRef<{ focus: () => void } | null>(null)
@@ -112,13 +117,6 @@ export function FilterToolbar({
       key: 'escalationStatus',
       label: ESCALATION_STATUS_LABELS[filters.escalationStatus],
       onDismiss: () => setFilters((f) => ({ ...f, escalationStatus: 'all' })),
-    })
-  }
-  if (filters.enabledOnly) {
-    chips.push({
-      key: 'enabledOnly',
-      label: 'Only enabled',
-      onDismiss: () => setFilters((f) => ({ ...f, enabledOnly: false })),
     })
   }
   const unit = CBM_CONFIG.sensors[filters.sensor].defaultUnit
@@ -288,26 +286,21 @@ export function FilterToolbar({
           </SelectInput>
         </div>
 
-        <label className="filter-switch">
-          <Switch
-            size="Small"
-            isChecked={filters.enabledOnly}
-            accessibilityLabel="Only enabled devices"
-            onChange={({ isChecked }: { isChecked: boolean }) =>
-              setFilters((f) => ({ ...f, enabledOnly: isChecked }))
-            }
-          />
-          <span>Only Enabled</span>
-        </label>
-
-        <div className="filter-reset">
-          <Button
-            variant="Gray"
-            size="Small"
-            label="Reset Filters"
-            isDisabled={activeCount === 0}
-            onClick={clearFilters}
-          />
+        <div className="filter-viewmode" data-testid="view-tabs">
+          <SwitchButtonGroup>
+            <SwitchButtonBase
+              type="Text"
+              label="Device"
+              isActive={viewMode === 'devices'}
+              onClick={() => onViewModeChange('devices')}
+            />
+            <SwitchButtonBase
+              type="Text"
+              label="Cluster"
+              isActive={viewMode === 'grouped'}
+              onClick={() => onViewModeChange('grouped')}
+            />
+          </SwitchButtonGroup>
         </div>
       </div>
 
@@ -316,7 +309,9 @@ export function FilterToolbar({
           {chips.map((chip) => (
             <Tag key={chip.key} label={chip.label} onDismiss={chip.onDismiss} />
           ))}
-          <LinkButton type="Action" size="Small" label="Clear all" onClick={clearFilters} />
+          <span className="filter-clear-chip">
+            <Button size="Small" label="Clear all" onClick={clearFilters} />
+          </span>
         </div>
       )}
     </div>

@@ -26,7 +26,7 @@ import { BaseCell } from './BaseCell'
 import { EscalationPopover, type EscalationPopoverTarget } from './EscalationPopover'
 import { BasePopover, type BasePopoverTarget } from './BasePopover'
 import { ThresholdPanel, type ThresholdPanelTarget } from './ThresholdPanel'
-import { isConfiguredLevel, rowIssues } from './validation'
+import { boundsFor, isConfiguredLevel, rowIssues } from './validation'
 
 export type SortDir = 'asc' | 'desc'
 
@@ -122,6 +122,7 @@ export function InventoryTable({
       devName: row.devName,
       sensorLabel: sensorConfig.label,
       current: entry.base ?? null,
+      bounds: boundsFor([entry], 'base'),
     })
   }
 
@@ -137,6 +138,7 @@ export function InventoryTable({
       level,
       // Padding entries edit like an unconfigured level.
       current: current && isConfiguredLevel(current) ? current : null,
+      bounds: boundsFor([entry], level),
     })
   }
 

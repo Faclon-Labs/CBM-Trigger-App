@@ -24,7 +24,6 @@ export interface InventoryFilters {
   configStatus: ConfigStatusFilter
   /** complete = escalation chain with no gaps; missing = enabled but none. */
   escalationStatus: EscalationStatusFilter
-  enabledOnly: boolean
   /** Excel-style limit-column value filters (effective = override ?? meta). */
   warningLimits: LimitValue[]
   criticalLimits: LimitValue[]
@@ -38,7 +37,6 @@ const EMPTY_FILTERS: InventoryFilters = {
   searchTerms: [],
   configStatus: 'all',
   escalationStatus: 'all',
-  enabledOnly: false,
   warningLimits: [],
   criticalLimits: [],
 }
@@ -97,7 +95,6 @@ export function useInventoryFilters(
       if (
         filters.configStatus !== 'all' ||
         filters.escalationStatus !== 'all' ||
-        filters.enabledOnly ||
         warningActive ||
         criticalActive
       ) {
@@ -152,7 +149,6 @@ export function useInventoryFilters(
     (filters.search.trim() ? 1 : 0) +
     (filters.configStatus !== 'all' ? 1 : 0) +
     (filters.escalationStatus !== 'all' ? 1 : 0) +
-    (filters.enabledOnly ? 1 : 0) +
     (filters.warningLimits.length > 0 ? 1 : 0) +
     (filters.criticalLimits.length > 0 ? 1 : 0)
 
@@ -173,8 +169,6 @@ function matchesConfig(
   entry: SensorAlertEntry,
   filters: InventoryFilters,
 ): boolean {
-  if (filters.enabledOnly && !entry.enabled) return false
-
   const configured = hasEscalation(entry)
   if (filters.configStatus === 'configured' && !configured) return false
   if (filters.configStatus === 'unconfigured' && configured) return false

@@ -1,5 +1,7 @@
 import { CBM_CONFIG, CBM_LEVELS, eventCategoryNames, type CbmLevel, type CbmSensorKey } from '../config/cbm'
 import {
+  alertTypeFor,
+  durationFor,
   isConfiguredBase,
   isConfiguredLevel,
   type CbmAlertConfig,
@@ -73,8 +75,12 @@ interface SyncContext {
 interface ConfigBridge {
   /** Live config — re-read at the start of every pass. */
   getLatestConfig: () => CbmAlertConfig
-  /** Persist ref changes (merged into live config + quiet-saved). */
-  applyTriggerRefs: (updates: TriggerRefUpdate[]) => void
+  /**
+   * Persist ref changes (merged into live config + quiet-saved). Resolves
+   * when the save lands — the sync AWAITS this after a create so a tab
+   * closed mid-run cannot leave an untracked trigger behind.
+   */
+  applyTriggerRefs: (updates: TriggerRefUpdate[]) => Promise<void>
 }
 
 interface DesiredTrigger {
@@ -198,16 +204,22 @@ function slotHash(
       channel,
       severity,
       limit,
-      entry.base?.occValue ?? null,
+      // Per-severity: a split slot sends a different duration (and, for the
+      // base, a different nType) to each severity's trigger.
+      entry.base ? durationFor(entry.base, severity).occValue : null,
+      alertTypeFor(entry.base, severity),
       sortedResolvedEmails(entry.base?.recipients ?? [], contacts),
       entry.escalations
         .filter(isConfiguredLevel)
-        .map((level) => [
-          level.occValue,
-          level.time,
-          level.timeFormat,
-          sortedResolvedEmails(level.recipients, contacts),
-        ]),
+        .map((level) => {
+          const condition = durationFor(level, severity)
+          return [
+            condition.occValue,
+            condition.time,
+            condition.timeFormat,
+            sortedResolvedEmails(level.recipients, contacts),
+          ]
+        }),
       categoryId ?? '',
       currentTimezone(),
     ]),
@@ -430,6 +442,9 @@ async function withRetry<T>(task: () => Promise<T>): Promise<T> {
   throw lastError
 }
 
+/** An op whose failure was already reported with a specific warning. */
+class HandledOpError extends Error {}
+
 type SyncOp =
   | { kind: 'create'; slot: DesiredTrigger }
   /** Content changed → in-place full-doc PUT (id stable); DELETE +
@@ -498,7 +513,12 @@ export function computeSyncOps(
   return { ops, warnings }
 }
 
-/** Persist ids every N completed ops so a tab close orphans at most N. */
+/**
+ * Batch size for ref persistence of ops that CANNOT orphan anything
+ * (update / toggle / delete — the engine object already exists and its id
+ * is already stored). Creates never wait for this batch: their id is
+ * flushed and awaited immediately, see the create path below.
+ */
 const REF_FLUSH_EVERY = 10
 
 async function reconcile(context: SyncContext, configBridge: ConfigBridge): Promise<RunSummary> {
@@ -530,9 +550,8 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
   let done = 0
   setState({ progress: { done: 0, total: ops.length } })
   const refBuffer: TriggerRefUpdate[] = []
-  const flushRefs = () => {
-    if (refBuffer.length > 0) configBridge.applyTriggerRefs(refBuffer.splice(0))
-  }
+  const flushRefs = (): Promise<void> =>
+    refBuffer.length > 0 ? configBridge.applyTriggerRefs(refBuffer.splice(0)) : Promise.resolve()
 
   await Promise.all(
     ops.map((op) =>
@@ -605,10 +624,12 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
           warnings.push(...built.warnings)
           // Duplicate-title = an unmanaged orphan of OURS (titles embed the
           // devID): never "work around" it by creating a second alerting
-          // trigger — surface the cleanup instead.
+          // trigger — surface the cleanup instead. There is no list/lookup
+          // endpoint, so the id cannot be recovered; the trigger has to go
+          // through the platform's own page.
           const orphanWarning = () =>
             warnings.push(
-              `${slot.row.devName} ${slot.channel} ${slot.severity}: a trigger titled "${built.payload.title}" already exists on the platform but is not tracked by this app — delete it on the platform's trigger page (or run the app's purge), then retry`,
+              `${slot.row.devName} ${slot.channel} ${slot.severity}: a trigger titled "${built.payload.title}" already exists on the platform but this app holds no reference to it (usually a sync interrupted right after it was created) — delete it on the platform's trigger page, then sync again`,
             )
           // Content change: in-place GET + PUT + state restore — the id
           // stays stable and nothing is deleted. Fall back to DELETE +
@@ -635,7 +656,8 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
             id = await withRetry(() => createTrigger(built.payload))
           } catch (cause) {
             const message = cause instanceof Error ? cause.message : String(cause)
-            if (/already exists/i.test(message)) orphanWarning()
+            const duplicate = /already exists/i.test(message)
+            if (duplicate) orphanWarning()
             if (updateFellBack) {
               // The old trigger is gone — drop the ref so the next pass
               // retries this slot as a plain create.
@@ -647,7 +669,9 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
                 ref: null,
               })
             }
-            throw cause
+            // The orphan warning above already names the device, the slot
+            // and the fix — don't also emit the raw engine message.
+            throw duplicate ? new HandledOpError(message) : cause
           }
           // Fresh creates start 'on'; silence immediately when desired off.
           if (slot.state === 'off') {
@@ -660,8 +684,14 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
             severity: slot.severity,
             ref: { id, hash: slot.hash, state: slot.state },
           })
+          // Persist the new id NOW and wait for it: everything before this
+          // point is already durable, so a tab closed mid-run can orphan at
+          // most the single write still in flight — never a batch of ten.
+          await flushRefs()
         } catch (cause) {
           failedOps++
+          // Already reported with a specific, actionable message.
+          if (cause instanceof HandledOpError) return
           const what =
             op.kind === 'delete'
               ? `delete trigger ${op.id}`
@@ -679,17 +709,19 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
         } finally {
           done++
           setState({ progress: { done, total: ops.length } })
-          // Persist ids as we go — a tab closed mid-bulk-run must orphan at
-          // most REF_FLUSH_EVERY triggers, not the whole run.
-          if (refBuffer.length >= REF_FLUSH_EVERY) flushRefs()
+          // Batch the rest (update / toggle / delete refs): those ids are
+          // already stored, so losing the buffer costs a re-check, never an
+          // untracked trigger. Creates flushed themselves above.
+          if (refBuffer.length >= REF_FLUSH_EVERY) void flushRefs()
         }
       }),
     ),
   )
 
   // ALWAYS persist what succeeded — a created id that isn't stored would be
-  // an orphaned engine trigger the app can never manage again.
-  flushRefs()
+  // an orphaned engine trigger the app can never manage again. Awaited so
+  // the run only reports "synced" once its refs are durable.
+  await flushRefs()
 
   return { warnings, failedOps }
 }
@@ -735,78 +767,6 @@ async function run(): Promise<void> {
   } finally {
     window.removeEventListener('beforeunload', unloadGuard)
     running = false
-  }
-}
-
-/**
- * Maintenance purge: delete EVERY tracked engine trigger (testing cleanup).
- * Serial like all engine writes, with progress + incremental ref clearing;
- * the caller is responsible for disabling policies first so the next sync
- * doesn't recreate anything (disabled + no ref = deferred).
- */
-export async function purgeAllTriggers(): Promise<void> {
-  if (!bridge || running) return
-  running = true
-  hasEverSynced = true
-  detectSeq++
-  window.addEventListener('beforeunload', unloadGuard)
-  try {
-    const stored = bridge.getLatestConfig().triggers ?? {}
-    const refs: { devID: string; sensor: CbmSensorKey; channel: string; severity: CbmLevel; id: string }[] = []
-    for (const [devID, sensors] of Object.entries(stored)) {
-      for (const [sensor, channels] of Object.entries(sensors)) {
-        for (const [channel, levels] of Object.entries(channels ?? {})) {
-          for (const severity of CBM_LEVELS) {
-            const ref = levels[severity]
-            if (ref) refs.push({ devID, sensor: sensor as CbmSensorKey, channel, severity, id: ref.id })
-          }
-        }
-      }
-    }
-
-    const warnings: string[] = []
-    let failedOps = 0
-    let done = 0
-    setState({ status: 'syncing', pendingOps: 0, progress: { done: 0, total: refs.length } })
-    const refBuffer: TriggerRefUpdate[] = []
-    const flushRefs = () => {
-      if (refBuffer.length > 0) bridge?.applyTriggerRefs(refBuffer.splice(0))
-    }
-
-    for (const ref of refs) {
-      try {
-        await withRetry(() => deleteTrigger(ref.id))
-        refBuffer.push({ ...ref, ref: null })
-      } catch (cause) {
-        failedOps++
-        warnings.push(
-          `Failed to delete trigger ${ref.id} (${ref.devID} ${ref.channel} ${ref.severity}): ${
-            cause instanceof Error ? cause.message : String(cause)
-          }`,
-        )
-      } finally {
-        done++
-        setState({ progress: { done, total: refs.length } })
-        if (refBuffer.length >= REF_FLUSH_EVERY) flushRefs()
-      }
-    }
-    flushRefs()
-
-    setState({
-      status: failedOps > 0 ? 'error' : 'synced',
-      progress: null,
-      pendingOps: 0,
-      warnings: [
-        `Deleted ${refs.length - failedOps} of ${refs.length} synced triggers`,
-        ...warnings,
-      ],
-      failedOps,
-      lastSyncAt: Date.now(),
-    })
-  } finally {
-    window.removeEventListener('beforeunload', unloadGuard)
-    running = false
-    if (dirty) void run()
   }
 }
 

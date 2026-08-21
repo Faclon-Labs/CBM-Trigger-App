@@ -5,6 +5,7 @@ import { AuthProvider } from './auth/AuthProvider'
 import { AuthGate } from './auth/AuthGate'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { InventoryPage } from './features/inventory/InventoryPage'
+import { ThemeToggler } from './components/ThemeToggler'
 import './App.css'
 
 /** App-level navigation; "Alert Analysis" is a future page. */
@@ -17,6 +18,8 @@ function TopNavTabs() {
           <TabItem value="alert-analysis" label="Alert Analysis" isDisabled />
         </Tooltip>
       </Tabs>
+      {/* Lives in the nav so every page inherits it. */}
+      <ThemeToggler />
     </nav>
   )
 }

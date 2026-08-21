@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { Modal, ModalHeader, ModalBody } from '@faclon-labs/design-sdk/Modal'
 import { Button } from '@faclon-labs/design-sdk/Button'
-import { PillToggle } from './PillToggle'
+import { SwitchButtonGroup, SwitchButtonBase } from '@faclon-labs/design-sdk/SwitchButton'
 import type { BaseNotification, EscalationLevel } from '../../services/alertConfig'
 import type { Contact } from '../../services/contacts'
 import { EscalationEditor } from './EscalationEditor'
 import { usePolicyDraft } from './escalationDraft'
+import type { SeverityBounds } from './validation'
 
 /** Which notification a bulk apply writes: the base or one 0-based level. */
 export type ApplySlot = 'base' | number
@@ -22,6 +23,8 @@ interface BulkEscalationModalProps {
   count: number
   sensorLabel: string
   contacts: Contact[]
+  /** Ordering window for a slot across ALL selected devices. */
+  boundsForSlot: (slot: ApplySlot) => SeverityBounds
   onApply: (target: ApplySlot, value: BaseNotification | EscalationLevel) => void
   onClose: () => void
 }
@@ -40,6 +43,7 @@ function BulkEscalationModalInner({
   count,
   sensorLabel,
   contacts,
+  boundsForSlot,
   onApply,
   onClose,
 }: BulkEscalationModalProps) {
@@ -48,7 +52,7 @@ function BulkEscalationModalInner({
   return (
     <Modal
       isOpen
-      size="Small"
+      size="Medium"
       onClose={onClose}
       header={
         <ModalHeader
@@ -62,19 +66,23 @@ function BulkEscalationModalInner({
       <ModalBody>
         <div className="bulk-escalation">
           <div className="bulk-slot-picker" data-testid="bulk-slot-picker">
-            <PillToggle
-              options={SLOT_OPTIONS.map(({ slot: value, label }) => ({
-                value: String(value),
-                label,
-              }))}
-              value={String(slot)}
-              onChange={(value) => setSlot(value === 'base' ? 'base' : Number(value))}
-            />
+            <SwitchButtonGroup>
+              {SLOT_OPTIONS.map(({ slot: value, label }) => (
+                <SwitchButtonBase
+                  key={String(value)}
+                  type="Text"
+                  label={label}
+                  isActive={slot === value}
+                  onClick={() => setSlot(value)}
+                />
+              ))}
+            </SwitchButtonGroup>
           </div>
           <SlotDraft
             key={String(slot)}
             slot={slot}
             contacts={contacts}
+            bounds={boundsForSlot(slot)}
             onApply={onApply}
             onCancel={onClose}
           />
@@ -87,16 +95,20 @@ function BulkEscalationModalInner({
 function SlotDraft({
   slot,
   contacts,
+  bounds,
   onApply,
   onCancel,
 }: {
   slot: ApplySlot
   contacts: Contact[]
+  bounds: SeverityBounds
   onApply: (target: ApplySlot, value: BaseNotification | EscalationLevel) => void
   onCancel: () => void
 }) {
   const draft = usePolicyDraft(
-    slot === 'base' ? { mode: 'base', base: null } : { mode: 'level', level: null },
+    slot === 'base'
+      ? { mode: 'base', base: null, bounds }
+      : { mode: 'level', level: null, bounds },
   )
 
   return (

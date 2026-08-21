@@ -1,12 +1,19 @@
 import { CBM_CONFIG, type CbmSensorKey } from '../config/cbm'
 import type { DeviceInventoryRow } from './cbmParser'
+import type { Contact } from './contacts'
 import {
   DEFAULT_BASE_TIME,
+  alertTypeFor,
   defaultBase,
+  durationFromMinutes,
   escalationFromMinutes,
+  isSplit,
   levelMinutes,
-  occFromDuration,
+  minutesFor,
+  type AlertType,
+  type BaseNotification,
   type CbmAlertConfig,
+  type Duration,
   type EscalationLevel,
   type SensorAlertEntry,
 } from './alertConfig'
@@ -30,18 +37,18 @@ const FIXED_HEADERS = [
   'Warning Limit',
   'Critical Limit',
   'Status',
+  // Engine nType: "Once" (borderCross) or "Always" (alwaysAlert); a split
+  // policy writes "Once | Always" (warning | critical).
+  'Alert Type',
   // Base notification = the trigger's own recipients + breach duration.
   // Left empty, the base is seeded from level-1 recipients at 30min.
   'Base Duration (min/hr)',
   'Base Recipients',
-  // Informational only (LOCKED): derived from the duration at the 10s poll
-  // rate; recalculated on upload, never read back.
-  'Base Occurrence Value',
+  // NO occurrence column: the engine value is derived from the duration at
+  // the 10s poll rate — nothing to fill in, so nothing to show.
 ]
 /** First N columns are read-only reference data (locked under protection). */
 const LOCKED_COLUMN_COUNT = 4
-/** Derived columns stay locked too — recalculated, never user-typed. */
-const LOCKED_HEADERS = new Set(['Base Occurrence Value'])
 
 const durationHeader = (level: number) => `${ordinal(level)} Escalation Duration (min/hr)`
 const recipientsHeader = (level: number) => `${ordinal(level)} Escalation Recipients`
@@ -49,6 +56,69 @@ const recipientsHeader = (level: number) => `${ordinal(level)} Escalation Recipi
 /** 30 → "30min", 120 → "2hr" — the format users type back in. */
 export function formatDurationCell(minutes: number): string {
   return minutes >= 60 && minutes % 60 === 0 ? `${minutes / 60}hr` : `${minutes}min`
+}
+
+/**
+ * A slot's duration cell: "30min" when both severities share it,
+ * "30min | 1hr" (warning | critical) when the slot is split.
+ */
+function durationCell(slot: SplitSlot | undefined): string {
+  if (!slot || slot.time <= 0) return ''
+  if (!isSplit(slot)) return formatDurationCell(levelMinutes(slot))
+  return `${formatDurationCell(minutesFor(slot, 'warning'))} | ${formatDurationCell(minutesFor(slot, 'critical'))}`
+}
+
+/** Alert Type cell: "Once", "Always", or "Once | Always" when split. */
+function alertTypeCell(base: BaseNotification | undefined): string {
+  if (!base) return ''
+  const word = (t: AlertType) => (t === 'always' ? 'Always' : 'Once')
+  const warning = alertTypeFor(base, 'warning')
+  const critical = alertTypeFor(base, 'critical')
+  return warning === critical ? word(warning) : `${word(warning)} | ${word(critical)}`
+}
+
+type SplitSlot = Duration & { bySeverity?: { warning: Duration; critical: Duration } }
+
+/**
+ * "30min" → one value for both severities; "30min | 1hr" → warning |
+ * critical. Returns minutes per severity, or null when a half is
+ * unparseable (the caller flags the row).
+ */
+export function parseDurationCell(
+  value: unknown,
+): { warning: number; critical: number; split: boolean } | null {
+  const raw = String(value ?? '').trim()
+  const parts = raw.split('|').map((p) => p.trim())
+  if (parts.length > 2) return null
+  const warning = parseDurationValue(parts[0])
+  if (warning == null) return null
+  if (parts.length === 1) return { warning, critical: warning, split: false }
+  const critical = parseDurationValue(parts[1])
+  if (critical == null) return null
+  return { warning, critical, split: warning !== critical }
+}
+
+/** "Once" / "Always" / "Once | Always" → per-severity alert types. */
+export function parseAlertTypeCell(
+  value: unknown,
+): { warning: AlertType; critical: AlertType } | null {
+  const raw = String(value ?? '').trim()
+  if (raw === '') return { warning: 'once', critical: 'once' }
+  const word = (part: string): AlertType | null => {
+    const key = part.trim().toLowerCase().replace(/[^a-z]/g, '')
+    if (key === 'once' || key === 'alertonce' || key === 'bordercross') return 'once'
+    if (key === 'always' || key === 'alertalways' || key === 'alwaysalert' || key === 'repeat')
+      return 'always'
+    return null
+  }
+  const parts = raw.split('|')
+  if (parts.length > 2) return null
+  const warning = word(parts[0])
+  if (!warning) return null
+  if (parts.length === 1) return { warning, critical: warning }
+  const critical = word(parts[1])
+  if (!critical) return null
+  return { warning, critical }
 }
 
 /**
@@ -82,7 +152,7 @@ export interface ParsedUploadRow {
 export interface UploadResult {
   sensor: CbmSensorKey | null
   rows: ParsedUploadRow[]
-  /** Human-readable reasons for skipped rows. */
+  /** Human-readable reasons for skipped rows — ANY entry blocks the apply. */
   skipped: string[]
   /** Devices whose threshold cells differ from current values (not applied). */
   thresholdDiffs: { devName: string; warning?: number; critical?: number }[]
@@ -121,6 +191,8 @@ async function writeSensorWorkbook(
 
   const workbook = new ExcelJS.Workbook()
   const sheet = workbook.addWorksheet(`${sensorConfig.label} alerts`)
+  // Header row + device-name column stay on screen while scrolling.
+  sheet.views = [{ state: 'frozen', xSplit: 1, ySplit: 1 }]
 
   const headers = [
     ...FIXED_HEADERS,
@@ -137,12 +209,18 @@ async function writeSensorWorkbook(
             : 42
           : header === 'Base Recipients'
             ? 42
-            : header === 'Base Occurrence Value' || header === 'Base Duration (min/hr)'
-              ? 20
-              : 16,
+            : header === 'Base Duration (min/hr)'
+              ? 22
+              : header === 'Alert Type'
+                ? 18
+                : 16,
   }))
 
-  for (const row of rows) {
+  // Devices always read A→Z in the sheet, whatever the table is sorted by.
+  const ordered = [...rows].sort((a, b) =>
+    a.devName.localeCompare(b.devName, undefined, { numeric: true, sensitivity: 'base' }),
+  )
+  for (const row of ordered) {
     const entry = config.devices[row.devID]?.[sensor]
     const pair = row.thresholds[sensor]
     // Effective limits: manual override wins over device metadata.
@@ -154,13 +232,13 @@ async function writeSensorWorkbook(
       warning ?? '',
       critical ?? '',
       entry?.enabled ? 'enabled' : 'disabled',
-      entry?.base ? formatDurationCell(levelMinutes(entry.base)) : '',
+      alertTypeCell(entry?.base),
+      durationCell(entry?.base),
       entry?.base?.recipients.join('; ') ?? '',
-      entry?.base?.occValue ?? '',
     ]
     for (let i = 0; i < levels; i++) {
       const esc = entry?.escalations[i]
-      cells.push(esc && esc.time > 0 ? formatDurationCell(levelMinutes(esc)) : '')
+      cells.push(durationCell(esc))
       cells.push(esc?.recipients.join('; ') ?? '')
     }
     sheet.addRow(cells)
@@ -173,11 +251,9 @@ async function writeSensorWorkbook(
         cell.font = { bold: true }
         // Header row stays locked entirely.
       } else {
-        // Identity + limits are reference data and derived columns are
-        // recalculated on upload; status/base/escalations stay editable.
-        cell.protection = {
-          locked: colNumber <= LOCKED_COLUMN_COUNT || LOCKED_HEADERS.has(headers[colNumber - 1]),
-        }
+        // Identity + limits are reference data; status, base and escalation
+        // columns stay editable.
+        cell.protection = { locked: colNumber <= LOCKED_COLUMN_COUNT }
       }
     })
   })
@@ -231,6 +307,7 @@ function normalizeRecord(record: Record<string, unknown>): Record<string, unknow
     else if (key === 'warninglimit' || key === 'warning') out.warning = value
     else if (key === 'criticallimit' || key === 'critical') out.critical = value
     else if (key === 'status') out.status = value
+    else if (key === 'alerttype') out.alertType = value
     else if (key.startsWith('baseduration')) out.baseDuration = value
     else if (key === 'baserecipients') out.baseRecipients = value
     // 'baseoccurrencevalue' etc. deliberately ignored — occ is derived.
@@ -249,9 +326,47 @@ function normalizeRecord(record: Record<string, unknown>): Record<string, unknow
   return out
 }
 
+/** Loose syntax gate — the account check below is the real filter. */
+const EMAIL_RE = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/
+
+/**
+ * Split a recipients cell and validate every address: a typo like
+ * "vijay.chiintala@jsw.in" parses fine but matches no account contact, and
+ * the engine would silently drop it at sync time — so it is rejected here,
+ * while the file can still be fixed and re-uploaded.
+ */
+function parseRecipients(
+  cell: unknown,
+  known: Set<string> | null,
+  label: string,
+  problems: string[],
+): string[] {
+  const entries = String(cell ?? '')
+    .split(/[;,]/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const valid: string[] = []
+  for (const email of entries) {
+    if (!EMAIL_RE.test(email)) {
+      problems.push(`${label}: "${email}" is not a valid email address`)
+      continue
+    }
+    if (known && !known.has(email.toLowerCase())) {
+      problems.push(`${label}: "${email}" is not an account contact (check the spelling)`)
+      continue
+    }
+    valid.push(email)
+  }
+  return valid
+}
+
 export async function parseUpload(
   file: File,
   rows: DeviceInventoryRow[],
+  /** Account contacts (incl. group members) — recipients must resolve to
+   *  one of these. An empty list disables the check rather than failing
+   *  every row (the contacts fetch may simply have failed). */
+  contacts: Contact[] = [],
 ): Promise<UploadResult> {
   const XLSX = await import('xlsx')
   const book = XLSX.read(await file.arrayBuffer())
@@ -266,10 +381,15 @@ export async function parseUpload(
     byName.set(key, [...(byName.get(key) ?? []), row])
   }
   const validSensors = new Set(CBM_CONFIG.sensorOrder)
+  const knownEmails =
+    contacts.length > 0 ? new Set(contacts.map((c) => c.email.toLowerCase())) : null
   const result: UploadResult = { sensor: null, rows: [], skipped: [], thresholdDiffs: [] }
 
   for (const [index, record] of records.entries()) {
     const line = `row ${index + 2}` // +2: 1-based + header row
+    // Anything this row adds to `skipped` disqualifies it: a flagged row is
+    // never imported in part (the wizard blocks on the whole file anyway).
+    const problemsBefore = result.skipped.length
     const devName = String(record.devName ?? '').trim()
     const sensor = String(record.sensor ?? '').trim().toLowerCase() as CbmSensorKey
 
@@ -302,20 +422,34 @@ export async function parseUpload(
     for (let i = 1; ; i++) {
       if (!(`esc${i}_minutes` in record) && !(`esc${i}_recipients` in record)) break
       const rawDuration = record[`esc${i}_minutes`]
-      const afterMinutes = parseDurationValue(rawDuration)
-      const recipients = String(record[`esc${i}_recipients`] ?? '')
-        .split(/[;,]/)
-        .map((s) => s.trim())
-        .filter(Boolean)
+      const duration = parseDurationCell(rawDuration)
+      const rawRecipients = record[`esc${i}_recipients`]
+      const recipients = parseRecipients(
+        rawRecipients,
+        knownEmails,
+        `${line} (${devName}): escalation ${i} recipient`,
+        result.skipped,
+      )
       const durationEmpty = rawDuration == null || String(rawDuration).trim() === ''
-      if (durationEmpty && recipients.length === 0) continue
-      if (afterMinutes == null || recipients.length === 0) {
+      const recipientsEmpty = String(rawRecipients ?? '').trim() === ''
+      if (durationEmpty && recipientsEmpty) continue
+      if (duration == null || recipients.length === 0) {
         result.skipped.push(
-          `${line} (${devName}): escalation ${i} needs a duration like "30min" or "2hr" and recipients`,
+          `${line} (${devName}): escalation ${i} needs a duration like "30min", "2hr" or "30min | 1hr" (warning | critical) and recipients`,
         )
         continue
       }
-      escalations.push(escalationFromMinutes(afterMinutes, recipients))
+      escalations.push({
+        ...escalationFromMinutes(duration.warning, recipients),
+        ...(duration.split
+          ? {
+              bySeverity: {
+                warning: durationFromMinutes(duration.warning),
+                critical: durationFromMinutes(duration.critical),
+              },
+            }
+          : {}),
+      })
     }
 
     const status = String(record.status ?? '').trim().toLowerCase()
@@ -323,23 +457,63 @@ export async function parseUpload(
     // base from level-1 recipients (same rule as legacy-config migration).
     // The occurrence value is ALWAYS recalculated from the duration — the
     // sheet's "Base Occurrence Value" column is informational and ignored.
-    const baseRecipients = String(record.baseRecipients ?? '')
-      .split(/[;,]/)
-      .map((s) => s.trim())
-      .filter(Boolean)
+    const baseRecipients = parseRecipients(
+      record.baseRecipients,
+      knownEmails,
+      `${line} (${devName}): base recipient`,
+      result.skipped,
+    )
     const hasExplicitBase = baseRecipients.length > 0
+    // Alert Type applies to the base trigger (engine nType) — validated even
+    // when the base is seeded from level 1, so a typo never passes silently.
+    const rawAlertType = record.alertType
+    const alertTypes = parseAlertTypeCell(rawAlertType)
+    if (alertTypes == null) {
+      result.skipped.push(
+        `${line} (${devName}): alert type "${String(rawAlertType)}" must be "Once", "Always" or "Once | Always"`,
+      )
+    }
+    const alertBlock = (side: 'warning' | 'critical') =>
+      alertTypes?.[side] === 'always' ? { alertType: 'always' as const } : {}
     let base: SensorAlertEntry['base'] | null = null
     if (hasExplicitBase) {
-      const minutes = parseDurationValue(record.baseDuration) ?? DEFAULT_BASE_TIME
-      const condition = escalationFromMinutes(minutes, baseRecipients)
+      const duration = parseDurationCell(record.baseDuration ?? '')
+      if (record.baseDuration != null && String(record.baseDuration).trim() !== '' && duration == null) {
+        result.skipped.push(
+          `${line} (${devName}): base duration must look like "30min", "2hr" or "30min | 1hr" (warning | critical)`,
+        )
+      }
+      const resolved = duration ?? {
+        warning: DEFAULT_BASE_TIME,
+        critical: DEFAULT_BASE_TIME,
+        split: false,
+      }
       base = {
-        occValue: occFromDuration(condition.time, condition.timeFormat),
-        time: condition.time,
-        timeFormat: condition.timeFormat,
+        ...durationFromMinutes(resolved.warning),
         recipients: baseRecipients,
+        ...alertBlock('warning'),
+        ...(resolved.split || alertTypes?.warning !== alertTypes?.critical
+          ? {
+              bySeverity: {
+                warning: { ...durationFromMinutes(resolved.warning), ...alertBlock('warning') },
+                critical: { ...durationFromMinutes(resolved.critical), ...alertBlock('critical') },
+              },
+            }
+          : {}),
       }
     } else if (escalations[0] && escalations[0].recipients.length > 0) {
-      base = defaultBase([...escalations[0].recipients])
+      base = {
+        ...defaultBase([...escalations[0].recipients]),
+        ...alertBlock('warning'),
+        ...(alertTypes && alertTypes.warning !== alertTypes.critical
+          ? {
+              bySeverity: {
+                warning: { ...durationFromMinutes(DEFAULT_BASE_TIME), ...alertBlock('warning') },
+                critical: { ...durationFromMinutes(DEFAULT_BASE_TIME), ...alertBlock('critical') },
+              },
+            }
+          : {}),
+      }
     }
     const entry: SensorAlertEntry = {
       enabled: status === 'enabled' || status === 'true' || status === 'on',
@@ -357,6 +531,7 @@ export async function parseUpload(
       result.thresholdDiffs.push({ devName, ...thresholdDiff })
     }
 
+    if (result.skipped.length > problemsBefore) continue
     result.rows.push({ devID, sensor, entry, hasExplicitBase, thresholdDiff })
   }
 

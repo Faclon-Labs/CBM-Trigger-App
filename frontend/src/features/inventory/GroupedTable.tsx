@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { Plus, User } from 'lucide-react'
 import { Switch } from '@faclon-labs/design-sdk/Switch'
-import { isConfiguredBase, isConfiguredLevel } from '../../services/alertConfig'
 import type { BaseNotification, EscalationLevel } from '../../services/alertConfig'
 import { contactNameByEmail, type Contact } from '../../services/contacts'
-import { formatLevelTime } from './format'
-import type { DeviceGroup } from './groupedView'
+import { AlertTypeBadge, SlotDuration } from './SlotDuration'
+import type { DeviceGroup, GroupSlot } from './groupedView'
+import { boundsFor, type PolicySlot } from './validation'
 import { BasePopover, type BasePopoverTarget } from './BasePopover'
 import { EscalationPopover, type EscalationPopoverTarget } from './EscalationPopover'
 
@@ -43,50 +43,53 @@ export function GroupedTable({
     (EscalationPopoverTarget & { group: DeviceGroup }) | null
   >(null)
 
+  /** One saved value hits every member, so it must fit all their neighbours. */
+  const groupBounds = (group: DeviceGroup, slot: PolicySlot) => boundsFor(group.entries, slot)
+
   const openBase = (group: DeviceGroup) => {
     setLevelTarget(null)
     setBaseTarget({
       devID: group.key,
       devName: `${group.name} (${group.rows.length} devices)`,
       sensorLabel,
-      current: group.shared?.base ?? null,
+      // Mixed opens empty; a slot every member agrees on prefills.
+      current: group.base.value,
+      bounds: groupBounds(group, 'base'),
       group,
     })
   }
 
   const openLevel = (group: DeviceGroup, level: number) => {
     setBaseTarget(null)
-    const current = group.shared?.escalations[level]
     setLevelTarget({
       devID: group.key,
       devName: `${group.name} (${group.rows.length} devices)`,
       sensorLabel,
       level,
-      current: current && isConfiguredLevel(current) ? current : null,
+      current: group.levels[level]?.value ?? null,
+      bounds: groupBounds(group, level),
       group,
     })
   }
 
-  /** Card cell for a group slot: value, Mixed marker, or "+ Configure". */
+  /**
+   * Card cell for ONE column of a cluster row: the shared value, the Mixed
+   * marker (only when THIS column differs across members) or "+ Configure".
+   */
   const slotCard = (
-    group: DeviceGroup,
+    slot: GroupSlot<BaseNotification | EscalationLevel> | undefined,
     kind: 'base' | number,
     onOpen: () => void,
   ) => {
-    if (group.shared === null) {
+    if (slot?.mixed) {
       return (
         <button type="button" className="esc-card esc-mixed" onClick={onOpen}>
           Mixed
         </button>
       )
     }
-    const slotValue =
-      kind === 'base' ? group.shared.base : group.shared.escalations[kind]
-    const configured =
-      kind === 'base'
-        ? isConfiguredBase(group.shared.base)
-        : slotValue != null && isConfiguredLevel(slotValue as EscalationLevel)
-    if (!configured || !slotValue) {
+    const slotValue = slot?.value ?? null
+    if (!slotValue) {
       return (
         <button type="button" className="esc-card esc-empty" onClick={onOpen}>
           <Plus size={14} aria-hidden="true" />
@@ -95,10 +98,21 @@ export function GroupedTable({
       )
     }
     return (
-      <button type="button" className="esc-card" onClick={onOpen}>
+      <button
+        type="button"
+        className={`esc-card${kind === 'base' ? ' base-card' : ''}`}
+        onClick={onOpen}
+      >
         <span className="esc-card-top">
-          <span className="esc-level">{kind === 'base' ? 'Base' : `L${kind + 1}`}</span>
-          <span className="esc-buffer">{formatLevelTime(slotValue)}</span>
+          <span
+            className={
+              kind === 'base' ? 'esc-level' : `esc-level esc-level-${Math.min(kind + 1, 4)}`
+            }
+          >
+            {kind === 'base' ? 'Base' : `L${kind + 1}`}
+          </span>
+          <SlotDuration slot={slotValue} />
+          {kind === 'base' && <AlertTypeBadge base={slotValue as BaseNotification} />}
         </span>
         <span className="esc-recipient">
           <User size={12} aria-hidden="true" />
@@ -118,7 +132,7 @@ export function GroupedTable({
       <table className="inventory-table" data-testid="grouped-table">
         <thead>
           <tr>
-            <th className="col-device">Group</th>
+            <th className="col-device">Cluster</th>
             <th className="col-status">Status</th>
             <th className="col-base">Base Limit</th>
             {Array.from({ length: escalationColumns }, (_, i) => (
@@ -130,8 +144,8 @@ export function GroupedTable({
         </thead>
         <tbody>
           {groups.map((group) => {
-            const allEnabled = group.shared?.enabled === true
-            const mixedStatus = group.shared === null
+            const allEnabled = group.enabled === true
+            const mixedStatus = group.enabled === null
             return (
               <tr key={group.key}>
                 <td className="col-device">
@@ -145,7 +159,9 @@ export function GroupedTable({
                 <td className="col-status">
                   <div className="status-cell">
                     <span
-                      className={`status-text ${allEnabled ? 'is-enabled' : 'is-disabled'}`}
+                      className={`status-text ${
+                        mixedStatus ? 'is-mixed' : allEnabled ? 'is-enabled' : 'is-disabled'
+                      }`}
                     >
                       <span className="status-dot" aria-hidden="true" />
                       {mixedStatus ? 'Mixed' : allEnabled ? 'Enabled' : 'Disabled'}
@@ -153,17 +169,19 @@ export function GroupedTable({
                     <Switch
                       size="Small"
                       isChecked={allEnabled}
-                      accessibilityLabel={`Alerts for group ${group.name}`}
+                      accessibilityLabel={`Alerts for cluster ${group.name}`}
                       onChange={({ isChecked }: { isChecked: boolean }) =>
                         onToggleGroup(group, isChecked)
                       }
                     />
                   </div>
                 </td>
-                <td className="col-base">{slotCard(group, 'base', () => openBase(group))}</td>
+                <td className="col-base">
+                  {slotCard(group.base, 'base', () => openBase(group))}
+                </td>
                 {Array.from({ length: escalationColumns }, (_, level) => (
                   <td key={level} className="col-escalation">
-                    {slotCard(group, level, () => openLevel(group, level))}
+                    {slotCard(group.levels[level], level, () => openLevel(group, level))}
                   </td>
                 ))}
               </tr>

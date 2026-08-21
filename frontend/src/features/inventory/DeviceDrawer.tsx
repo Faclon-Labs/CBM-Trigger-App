@@ -8,7 +8,7 @@ import type { SensorAlertEntry } from '../../services/alertConfig'
 import { contactNameByEmail, type Contact } from '../../services/contacts'
 import { UNKNOWN_BUCKET } from '../../hooks/useInventoryFilters'
 import { hasEscalation, isConfiguredBase, isConfiguredLevel, rowIssues } from './validation'
-import { formatLevelTime } from './format'
+import { AlertTypeBadge, SlotDuration } from './SlotDuration'
 
 interface DeviceDrawerProps {
   row: DeviceInventoryRow | null
@@ -106,7 +106,8 @@ export function DeviceDrawer({ row, sensor, contacts, getEntry, onCopy, onClose 
                       {baseConfigured && entry.base && (
                         <div className="drawer-chain-level drawer-chain-base">
                           <span className="esc-level">Base</span>
-                          <span className="esc-buffer">{formatLevelTime(entry.base)}</span>
+                          <SlotDuration slot={entry.base} />
+                          <AlertTypeBadge base={entry.base} />
                           <span className="drawer-chain-recipients">
                             {entry.base.recipients
                               .map((r) => contactNameByEmail(contacts, r))
@@ -122,7 +123,7 @@ export function DeviceDrawer({ row, sensor, contacts, getEntry, onCopy, onClose 
                             isConfiguredLevel(level) ? (
                               <li key={i} className="drawer-chain-level">
                                 <span className="esc-level">Level {i + 1}</span>
-                                <span className="esc-buffer">{formatLevelTime(level)}</span>
+                                <SlotDuration slot={level} />
                                 <span className="drawer-chain-recipients">
                                   {level.recipients
                                     .map((r) => contactNameByEmail(contacts, r))

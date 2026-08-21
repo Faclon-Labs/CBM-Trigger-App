@@ -5,6 +5,23 @@
  */
 export const MOCK_JWT = 'Bearer mock-jwt-for-tests'
 
+/**
+ * Engine-side trigger store. Created per stubPlatform() call by default;
+ * pass the SAME object to several pages when a test needs one platform
+ * account to survive a tab close (e.g. resumed-sync checks).
+ */
+export function createEngine() {
+  return {
+    /** id → title (duplicate-title simulation). */
+    liveTitles: new Map(),
+    /** id → 'on' | 'off' (the GET endpoint FLIPS it, like live). */
+    liveStates: new Map(),
+    /** id → full stored doc (the GET echo / full-doc PUT contract). */
+    liveDocs: new Map(),
+    nextTriggerId: 0,
+  }
+}
+
 /** Thresholds / areas come INLINED in list responses (like the real platform). */
 export const DEVICE_PROPERTIES = [
   { propertyName: 'Velocity', propertyValue: 'Warning:4.5,Critical:11.2' },
@@ -120,6 +137,9 @@ export const EVENT_CATEGORIES = [
  *                           trigger (mimics the engine's duplicate-title
  *                           rule at account scope).
  * options.extraChildren   — additional child devices (e.g. CHILD_WITHOUT_PROPERTIES).
+ * options.engine          — SHARED engine store (createEngine()); pass the
+ *                           same object to two pages to simulate one
+ *                           platform account across a tab close/reopen.
  */
 export async function stubPlatform(
   page,
@@ -134,6 +154,7 @@ export async function stubPlatform(
     notifexpDelete500 = false,
     contactGroups = null,
     extraChildren = [],
+    engine = createEngine(),
   } = {},
 ) {
   const children = [...CHILDREN, ...extraChildren]
@@ -147,13 +168,8 @@ export async function stubPlatform(
     events: 0,
     lastDPs: 0,
   }
-  let nextTriggerId = 0
   /** Live trigger titles by id (duplicate-title simulation). */
-  const liveTitles = new Map()
-  /** Engine-side state per id (the GET endpoint FLIPS it, like live). */
-  const liveStates = new Map()
-  /** Full stored docs by id (the GET echo / full-doc PUT contract). */
-  const liveDocs = new Map()
+  const { liveTitles, liveStates, liveDocs } = engine
   // escalationMatrix title/message/description whitelist (probe-proven
   // 2026-08-18): anything else → "Invalid data", like live.
   const MATRIX_TEXT_RE = /^[A-Za-z0-9 .,_-]*$/
@@ -334,7 +350,7 @@ export async function stubPlatform(
       finish({ success: false, errors: ['An trigger already exists with this title.'] })
       return
     }
-    const id = body?._id ?? `trg-${++nextTriggerId}`
+    const id = body?._id ?? `trg-${++engine.nextTriggerId}`
     liveTitles.set(id, body?.title)
     liveStates.set(id, 'on')
     liveDocs.set(id, { ...body, ...serverFields(id, body), _id: id, state: 'on' })

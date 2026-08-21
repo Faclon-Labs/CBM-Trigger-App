@@ -17,6 +17,19 @@ import { CBM_LEVELS, POLL_INTERVAL_SECONDS, type CbmLevel, type CbmSensorKey } f
 export type EscalationTimeFormat = 'minute' | 'hour'
 
 /**
+ * Engine `nType`: 'once' alerts on the border crossing only, 'always'
+ * keeps alerting while the breach persists. See N_TYPE in services/triggers.
+ */
+export type AlertType = 'once' | 'always'
+
+/** One breach duration; occValue is DERIVED (duration / 10s poll rate). */
+export interface Duration {
+  occValue: number
+  time: number
+  timeFormat: EscalationTimeFormat
+}
+
+/**
  * Engine escalationMatrix[].condition + recipients. The user configures the
  * DURATION (time + timeFormat); `occValue` is always DERIVED from it via
  * the 10s polling rate (occFromDuration) — never user-editable.
@@ -29,6 +42,13 @@ export interface EscalationLevel {
   /** condition.timeFormat — unit of `time`. */
   timeFormat: EscalationTimeFormat
   recipients: string[]
+  /**
+   * SPLIT slot: warning and critical wait different amounts. Absent ⇒ the
+   * top-level duration applies to both severities. When present the
+   * top-level fields mirror the warning value so every plain reader (sheet
+   * export, drawer, legacy configs) still shows something sensible.
+   */
+  bySeverity?: { warning: Duration; critical: Duration }
 }
 
 /**
@@ -40,6 +60,14 @@ export interface BaseNotification {
   time: number
   timeFormat: EscalationTimeFormat
   recipients: string[]
+  /** Engine nType for both severities while the slot is not split. */
+  alertType?: AlertType
+  /** SPLIT slot — see EscalationLevel.bySeverity; the base also splits its
+   *  alert type, since nType is a per-trigger (= per-severity) field. */
+  bySeverity?: {
+    warning: Duration & { alertType?: AlertType }
+    critical: Duration & { alertType?: AlertType }
+  }
 }
 
 export interface ThresholdOverride {
@@ -127,17 +155,49 @@ export function isConfiguredBase(base: BaseNotification | undefined): boolean {
  * sanitizer migration and Excel duration imports: hour-divisible values are
  * stored as hours; occValue derives from the duration.
  */
-export function escalationFromMinutes(minutes: number, recipients: string[]): EscalationLevel {
+export function durationFromMinutes(minutes: number): Duration {
   const m = Number.isFinite(minutes) && minutes > 0 ? minutes : 0
   const hours = m > 0 && m % 60 === 0
   const time = hours ? m / 60 : m
   const timeFormat: EscalationTimeFormat = hours ? 'hour' : 'minute'
-  return { occValue: time > 0 ? occFromDuration(time, timeFormat) : 0, time, timeFormat, recipients }
+  return { occValue: time > 0 ? occFromDuration(time, timeFormat) : 0, time, timeFormat }
+}
+
+export function escalationFromMinutes(minutes: number, recipients: string[]): EscalationLevel {
+  return { ...durationFromMinutes(minutes), recipients }
 }
 
 /** Level condition → total minutes (Excel duration cells). */
 export function levelMinutes(level: Pick<EscalationLevel, 'time' | 'timeFormat'>): number {
   return level.timeFormat === 'hour' ? level.time * 60 : level.time
+}
+
+// ---------------------------------------------------------------------------
+// Per-severity access — the ONLY way callers should read a slot's duration
+// or alert type, so shared and split slots behave identically everywhere.
+
+/** A slot whose duration may differ per severity. */
+type SplittableSlot = Duration & { bySeverity?: { warning: Duration; critical: Duration } }
+
+/** True when warning and critical wait different amounts. */
+export function isSplit(slot: SplittableSlot | undefined): boolean {
+  return slot?.bySeverity != null
+}
+
+/** The duration this severity actually waits. */
+export function durationFor(slot: SplittableSlot, severity: CbmLevel): Duration {
+  return slot.bySeverity?.[severity] ?? slot
+}
+
+/** Minutes this severity actually waits. */
+export function minutesFor(slot: SplittableSlot, severity: CbmLevel): number {
+  return levelMinutes(durationFor(slot, severity))
+}
+
+/** Engine nType for this severity — 'once' unless explicitly set. */
+export function alertTypeFor(base: BaseNotification | undefined, severity: CbmLevel): AlertType {
+  if (base == null) return 'once'
+  return (base.bySeverity?.[severity]?.alertType ?? base.alertType) === 'always' ? 'always' : 'once'
 }
 
 /**
@@ -152,9 +212,12 @@ export function patchEntrySlot(
 ): SensorAlertEntry {
   if (target === 'base') {
     const entry = { ...current }
-    if (value && value.recipients.length > 0) entry.base = value
-    else delete entry.base
-    return entry
+    if (value && value.recipients.length > 0) return { ...entry, base: value }
+    // Removing the base removes the whole alert: the engine deletes the
+    // trigger (escalation matrix included), so the levels must not linger
+    // in the app config either. Same rule as the per-device editor.
+    delete entry.base
+    return { ...entry, escalations: [] }
   }
   const escalations = [...current.escalations]
   if (value === null) {
@@ -210,6 +273,43 @@ function cleanRecipients(raw: unknown): string[] {
   )
 }
 
+/** One stored duration → clean {time, timeFormat, derived occValue}. */
+function sanitizeDuration(raw: unknown): Duration | null {
+  if (raw == null || typeof raw !== 'object') return null
+  const time = Number((raw as { time?: unknown }).time)
+  if (!Number.isFinite(time) || time <= 0) return null
+  const timeFormat: EscalationTimeFormat =
+    (raw as { timeFormat?: unknown }).timeFormat === 'hour' ? 'hour' : 'minute'
+  return { occValue: occFromDuration(time, timeFormat), time, timeFormat }
+}
+
+function sanitizeAlertType(raw: unknown): AlertType | undefined {
+  return raw === 'always' ? 'always' : raw === 'once' ? 'once' : undefined
+}
+
+/**
+ * Optional per-severity block. BOTH halves must be present and valid —
+ * a half-written split falls back to the shared duration rather than
+ * silently alerting on a zero-length wait.
+ */
+function sanitizeBySeverity(
+  raw: unknown,
+  withAlertType: boolean,
+): { warning: Duration; critical: Duration } | undefined {
+  if (raw == null || typeof raw !== 'object') return undefined
+  const source = raw as { warning?: unknown; critical?: unknown }
+  const warning = sanitizeDuration(source.warning)
+  const critical = sanitizeDuration(source.critical)
+  if (!warning || !critical) return undefined
+  if (!withAlertType) return { warning, critical }
+  const alertOf = (side: unknown) =>
+    sanitizeAlertType((side as { alertType?: unknown } | undefined)?.alertType)
+  return {
+    warning: { ...warning, ...(alertOf(source.warning) ? { alertType: alertOf(source.warning) } : {}) },
+    critical: { ...critical, ...(alertOf(source.critical) ? { alertType: alertOf(source.critical) } : {}) },
+  }
+}
+
 /**
  * One escalation level from stored JSON. Accepts the current shape
  * ({occValue, time, timeFormat, recipients}) and migrates the legacy one
@@ -222,6 +322,7 @@ function sanitizeEscalation(e: Record<string, unknown>): EscalationLevel {
     const time = Number(e.time)
     const timeFormat: EscalationTimeFormat = e.timeFormat === 'hour' ? 'hour' : 'minute'
     const cleanTime = Number.isFinite(time) && time > 0 ? time : 0
+    const bySeverity = sanitizeBySeverity(e.bySeverity, false)
     return {
       // occValue is derived, never trusted from storage — this also
       // auto-migrates old configs where occ mirrored the time value.
@@ -229,6 +330,7 @@ function sanitizeEscalation(e: Record<string, unknown>): EscalationLevel {
       time: cleanTime,
       timeFormat,
       recipients,
+      ...(bySeverity ? { bySeverity } : {}),
     }
   }
   // Legacy shape (pre trigger-engine integration).
@@ -239,11 +341,19 @@ function sanitizeEscalation(e: Record<string, unknown>): EscalationLevel {
 function sanitizeBase(raw: unknown): BaseNotification | null {
   if (raw == null || typeof raw !== 'object') return null
   const recipients = cleanRecipients((raw as { recipients?: unknown }).recipients)
+  const alertType = sanitizeAlertType((raw as { alertType?: unknown }).alertType)
+  const bySeverity = sanitizeBySeverity((raw as { bySeverity?: unknown }).bySeverity, true) as
+    | BaseNotification['bySeverity']
+    | undefined
+  const extras = {
+    ...(alertType ? { alertType } : {}),
+    ...(bySeverity ? { bySeverity } : {}),
+  }
   const time = Number((raw as { time?: unknown }).time)
   if (Number.isFinite(time) && time > 0) {
     const timeFormat: EscalationTimeFormat =
       (raw as { timeFormat?: unknown }).timeFormat === 'hour' ? 'hour' : 'minute'
-    return { occValue: occFromDuration(time, timeFormat), time, timeFormat, recipients }
+    return { occValue: occFromDuration(time, timeFormat), time, timeFormat, recipients, ...extras }
   }
   // Legacy occ-only base: reconstruct the duration from occ × poll rate.
   const occ = Number((raw as { occValue?: unknown }).occValue)
@@ -257,6 +367,7 @@ function sanitizeBase(raw: unknown): BaseNotification | null {
     time: migratedTime,
     timeFormat: migratedFormat,
     recipients,
+    ...extras,
   }
 }
 

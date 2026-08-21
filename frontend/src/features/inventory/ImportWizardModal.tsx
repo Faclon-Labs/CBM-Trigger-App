@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Check, Download, FileUp } from 'lucide-react'
+import { Check, Download, FileUp, TriangleAlert } from 'lucide-react'
 import { Modal, ModalHeader, ModalBody, ModalFooter } from '@faclon-labs/design-sdk/Modal'
 import { Button } from '@faclon-labs/design-sdk/Button'
 import { UploadCta } from '@faclon-labs/design-sdk/UploadCta'
@@ -12,7 +12,7 @@ import type { CbmAlertConfig } from '../../services/alertConfig'
 import type { BulkEntry } from '../../hooks/useAlertConfig'
 import { buildTemplate, parseUpload, type UploadResult } from '../../services/excel'
 import { contactNameByEmail, type Contact } from '../../services/contacts'
-import { formatLevelTime } from './format'
+import { formatSlotTime } from './format'
 
 interface ImportWizardModalProps {
   isOpen: boolean
@@ -86,9 +86,11 @@ export function ImportWizardModal({
     setBusy(true)
     setError(null)
     try {
-      const parsed = await parseUpload(file, rows)
+      const parsed = await parseUpload(file, rows, contacts)
       setResult(parsed)
-      setPhase('review')
+      // Any flagged row keeps the wizard on the upload step: fix the file
+      // and upload it again — nothing is ever applied partially.
+      setPhase(parsed.skipped.length > 0 ? 'upload' : 'review')
     } catch (cause) {
       setError(`Could not read the file: ${cause instanceof Error ? cause.message : cause}`)
     } finally {
@@ -112,12 +114,15 @@ export function ImportWizardModal({
 
   if (!isOpen) return null
 
+  // A parsed result while still on the upload phase means the file was
+  // rejected — validation is the active step and nothing downstream runs.
+  const blocked = phase === 'upload' && result != null && result.skipped.length > 0
   const statuses: Record<string, StepStatus> =
     phase === 'upload'
       ? {
           download: downloaded ? 'done' : 'active',
-          upload: downloaded ? 'active' : 'pending',
-          validate: 'pending',
+          upload: blocked ? 'done' : downloaded ? 'active' : 'pending',
+          validate: blocked ? 'active' : 'pending',
           review: 'pending',
           apply: 'pending',
         }
@@ -184,19 +189,18 @@ export function ImportWizardModal({
             number={2}
             status={statuses.upload}
             title="Upload File"
-            description="Durations like “30min” or “2hr”; recipients as semicolon-separated emails."
+            description="Durations like “30min” or “2hr”; recipients as semicolon-separated emails — each one must be an account contact."
           >
             {phase === 'upload' && (
               <>
                 <div className="wizard-dropzone">
-                  <FileUp size={26} aria-hidden="true" />
+                  <FileUp size={20} aria-hidden="true" />
                   <UploadCta
                     accept=".xlsx,.xls,.csv"
                     bodyText="Drag and Drop File here or"
                     linkText="click to choose"
                     onFilesSelect={upload}
                   />
-                  <p className="wizard-dropzone-hint">Files supported: .xlsx · .xls · .csv</p>
                 </div>
                 {busy && <Spinner label="Validating…" />}
                 {error && <p className="bulk-error">{error}</p>}
@@ -208,13 +212,21 @@ export function ImportWizardModal({
             number={3}
             status={statuses.validate}
             title="Validate Configuration"
-            description="Rows are matched by device name; sensors, durations and recipients are checked."
+            description="Rows are matched by device name; sensors, durations and every recipient address are checked against the account."
           >
-            {phase === 'review' && result && (
+            {result && (phase === 'review' || blocked) && (
               <div className="wizard-validation" data-testid="bulk-summary">
-                <p className="wizard-validation-line">
-                  <Check size={14} aria-hidden="true" /> Validation complete
-                </p>
+                {blocked ? (
+                  <p className="wizard-validation-line is-blocked">
+                    <TriangleAlert size={14} aria-hidden="true" /> Fix {result.skipped.length} row
+                    {result.skipped.length === 1 ? '' : 's'} in the file and upload it again —
+                    nothing is applied until every row is valid
+                  </p>
+                ) : (
+                  <p className="wizard-validation-line">
+                    <Check size={14} aria-hidden="true" /> Validation complete
+                  </p>
+                )}
                 <div className="wizard-review-head">
                   <Badge
                     size="Small"
@@ -222,7 +234,11 @@ export function ImportWizardModal({
                     label={`${result.rows.length} valid`}
                   />
                   {result.skipped.length > 0 && (
-                    <Badge size="Small" color="Notice" label={`${result.skipped.length} skipped`} />
+                    <Badge
+                      size="Small"
+                      color="Negative"
+                      label={`${result.skipped.length} to fix`}
+                    />
                   )}
                   {result.thresholdDiffs.length > 0 && (
                     <Badge
@@ -246,7 +262,7 @@ export function ImportWizardModal({
                   )}
                   {result.skipped.map((reason) => (
                     <li key={reason} className="bulk-skipped">
-                      Skipped — {reason}
+                      {reason}
                     </li>
                   ))}
                 </ul>
@@ -278,7 +294,7 @@ export function ImportWizardModal({
                         <td>{entry.enabled ? 'Enabled' : 'Disabled'}</td>
                         <td>
                           {entry.base
-                            ? `${formatLevelTime(entry.base)} → ${entry.base.recipients
+                            ? `${formatSlotTime(entry.base)} → ${entry.base.recipients
                                 .map((r) => contactNameByEmail(contacts, r))
                                 .join(', ')}`
                             : '—'}
@@ -289,7 +305,7 @@ export function ImportWizardModal({
                             : entry.escalations
                                 .map(
                                   (esc, i) =>
-                                    `L${i + 1} ${formatLevelTime(esc)} → ${esc.recipients
+                                    `L${i + 1} ${formatSlotTime(esc)} → ${esc.recipients
                                       .map((r) => contactNameByEmail(contacts, r))
                                       .join(', ')}`,
                                 )

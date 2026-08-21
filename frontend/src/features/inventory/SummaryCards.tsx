@@ -1,5 +1,7 @@
 import type { LucideIcon } from 'lucide-react'
 import { Activity, ShieldCheck, PauseCircle, AlertTriangle, AlertOctagon, Hourglass } from 'lucide-react'
+import { Card } from '@faclon-labs/design-sdk/Card'
+import { CardBody } from '@faclon-labs/design-sdk/CardBody'
 import type { InventorySummary } from './summary'
 
 interface SummaryCardsProps {
@@ -26,25 +28,32 @@ const METRICS: MetricSpec[] = [
   { key: 'pending', label: 'Pending changes', scope: 'bulk', tone: 'violet', icon: Hourglass },
 ]
 
-/** Mockup-style metric strip: colored number + label left, icon circle right. */
+/**
+ * Metric tiles: one design-sdk Card per number, tinted by tone — colored
+ * value + label left, icon medallion right, accent rail along the top.
+ */
 export function SummaryCards({ summary, sensorLabel, pendingCount }: SummaryCardsProps) {
   return (
     <div className="kpi-strip" data-testid="summary-cards">
       {METRICS.map(({ key, label, scope, tone, icon: Icon }) => {
         const value = key === 'pending' ? pendingCount : summary[key]
         return (
-          <div key={key} className="kpi-metric">
-            <div className="kpi-metric-text">
-              <span className={`kpi-number kpi-number-${tone}`}>{value}</span>
-              <span className="kpi-metric-label">{label}</span>
-              <span className="kpi-metric-scope">
-                {scope === 'all' ? 'All sensors' : scope === 'bulk' ? 'Bulk updates' : sensorLabel}
-              </span>
-            </div>
-            <span className={`kpi-icon kpi-icon-${tone}`} aria-hidden="true">
-              <Icon size={17} />
-            </span>
-          </div>
+          <Card key={key}>
+            <CardBody>
+              <div className={`kpi-metric kpi-metric-${tone}`}>
+                <div className="kpi-metric-text">
+                  <span className={`kpi-number kpi-number-${tone}`}>{value}</span>
+                  <span className="kpi-metric-label">{label}</span>
+                  <span className="kpi-metric-scope">
+                    {scope === 'all' ? 'All sensors' : scope === 'bulk' ? 'Bulk updates' : sensorLabel}
+                  </span>
+                </div>
+                <span className={`kpi-icon kpi-icon-${tone}`} aria-hidden="true">
+                  <Icon size={18} />
+                </span>
+              </div>
+            </CardBody>
+          </Card>
         )
       })}
     </div>

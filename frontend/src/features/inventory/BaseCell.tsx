@@ -1,7 +1,7 @@
 import { Plus, User } from 'lucide-react'
 import { isConfiguredBase, type BaseNotification } from '../../services/alertConfig'
 import { contactNameByEmail, type Contact } from '../../services/contacts'
-import { formatLevelTime } from './format'
+import { AlertTypeBadge, SlotDuration } from './SlotDuration'
 
 interface BaseCellProps {
   base: BaseNotification | undefined
@@ -22,7 +22,8 @@ export function BaseCell({ base, contacts, onOpen }: BaseCellProps) {
         <button type="button" className="esc-card base-card" onClick={onOpen}>
           <span className="esc-card-top">
             <span className="esc-level">Base</span>
-            <span className="esc-buffer">{formatLevelTime(base)}</span>
+            <SlotDuration slot={base} />
+            <AlertTypeBadge base={base} />
           </span>
           <span className="esc-recipient">
             <User size={12} aria-hidden="true" />

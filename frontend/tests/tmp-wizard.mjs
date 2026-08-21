@@ -52,23 +52,39 @@ const headerRow = ws.getRow(1)
 const headers = []
 headerRow.eachCell((c) => headers.push(String(c.value)))
 check(
-  'renamed headers',
+  'headers: Alert Type after Status, no derived occurrence column',
   headers[0] === 'Device Name' &&
     headers[1] === 'Sensor' &&
     headers[2] === 'Warning Limit' &&
     headers[3] === 'Critical Limit' &&
     headers[4] === 'Status' &&
-    headers[5] === 'Base Duration (min/hr)' &&
-    headers[6] === 'Base Recipients' &&
-    headers[7] === 'Base Occurrence Value' &&
+    headers[5] === 'Alert Type' &&
+    headers[6] === 'Base Duration (min/hr)' &&
+    headers[7] === 'Base Recipients' &&
     headers[8] === '1st Escalation Duration (min/hr)' &&
-    headers[9] === '1st Escalation Recipients',
+    headers[9] === '1st Escalation Recipients' &&
+    !headers.includes('Base Occurrence Value'),
   JSON.stringify(headers),
 )
 check(
   'added-but-unconfigured column included',
   headers[10] === '2nd Escalation Duration (min/hr)' && headers[11] === '2nd Escalation Recipients',
   JSON.stringify(headers.slice(10)),
+)
+// Header row + device column frozen so scrolling keeps the identity visible.
+const view = ws.views?.[0] ?? {}
+check(
+  'first row + first column frozen',
+  view.state === 'frozen' && view.xSplit === 1 && view.ySplit === 1,
+  JSON.stringify(view),
+)
+// Devices always listed A→Z, whatever the table sort is.
+const sheetNames = []
+ws.eachRow((r, n) => { if (n > 1) sheetNames.push(String(r.getCell(1).value)) })
+check(
+  'device names sorted A→Z',
+  JSON.stringify(sheetNames) === JSON.stringify([...sheetNames].sort((a, b) => a.localeCompare(b))),
+  JSON.stringify(sheetNames),
 )
 check('template filter-scoped (2 data rows)', ws.rowCount === 3, `rowCount=${ws.rowCount}`)
 check('header row bold', headerRow.getCell(1).font?.bold === true)
@@ -81,14 +97,16 @@ check('sensor value capitalized', ws.getRow(2).getCell(2).value === 'Velocity', 
 check('sheet protection enabled', ws.sheetProtection?.sheet === true, JSON.stringify(ws.sheetProtection))
 const identityLocked = ws.getRow(2).getCell(1).protection?.locked !== false
 const statusUnlocked = ws.getRow(2).getCell(5).protection?.locked === false
+const alertTypeUnlocked = ws.getRow(2).getCell(6).protection?.locked === false
 const baseUnlocked =
-  ws.getRow(2).getCell(6).protection?.locked === false &&
-  ws.getRow(2).getCell(7).protection?.locked === false
-const baseOccLocked = ws.getRow(2).getCell(8).protection?.locked !== false
+  ws.getRow(2).getCell(7).protection?.locked === false &&
+  ws.getRow(2).getCell(8).protection?.locked === false
 const escalationUnlocked = ws.getRow(2).getCell(9).protection?.locked === false
 check('identity/limit columns locked', identityLocked)
-check('status + base + escalation columns editable', statusUnlocked && baseUnlocked && escalationUnlocked)
-check('derived Base Occurrence Value column LOCKED', baseOccLocked)
+check(
+  'status + alert type + base + escalation columns editable',
+  statusUnlocked && alertTypeUnlocked && baseUnlocked && escalationUnlocked,
+)
 
 // ── Fill it in (new header names, min/hr durations) and upload ───────
 const XLSX = await import('xlsx')
@@ -104,25 +122,58 @@ records[1].Status = 'enabled'
 // …while empty base cells on this one fall back to L1 seeding (occ 100).
 records[1]['1st Escalation Duration (min/hr)'] = '2hr'
 records[1]['1st Escalation Recipients'] = 'rahul@iosense.io'
-records.push({
+const writeBook = (rows, name) => {
+  const outSheet = XLSX.utils.json_to_sheet(rows)
+  const outBook = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(outBook, outSheet, 'filled')
+  const path = join(workDir, name)
+  writeFileSync(path, XLSX.write(outBook, { type: 'buffer', bookType: 'xlsx' }))
+  return path
+}
+
+// ── First upload is DELIBERATELY broken: an unknown device, a typo'd
+// recipient (parses as an email but matches no account contact) and a
+// non-numeric duration. The wizard must name all three and refuse to
+// move on. ───────────────────────────────────────────────────────────
+const badRecords = JSON.parse(JSON.stringify(records))
+badRecords[0]['Base Recipients'] = 'rahul.sharmaa@iosense.io' // typo → unknown
+badRecords[1]['1st Escalation Duration (min/hr)'] = 'abc' // not a duration
+badRecords.push({
   'Device Name': 'Ghost Device',
   Sensor: 'Velocity',
   Status: 'enabled',
   '1st Escalation Duration (min/hr)': '10min',
   '1st Escalation Recipients': 'x@y.z',
 })
-const outSheet = XLSX.utils.json_to_sheet(records)
-const outBook = XLSX.utils.book_new()
-XLSX.utils.book_append_sheet(outBook, outSheet, 'filled')
-const filledPath = join(workDir, 'filled.xlsx')
-writeFileSync(filledPath, XLSX.write(outBook, { type: 'buffer', bookType: 'xlsx' }))
-
-await page.locator('.wizard input[type="file"]').setInputFiles(filledPath)
+await page.locator('.wizard input[type="file"]').setInputFiles(writeBook(badRecords, 'bad.xlsx'))
 const summary = page.getByTestId('bulk-summary')
 await summary.waitFor({ timeout: 10000 })
+const badText = await summary.textContent()
+check(
+  'typo recipient flagged (not an account contact)',
+  badText?.includes('rahul.sharmaa@iosense.io') === true &&
+    /not an account contact/.test(badText ?? ''),
+  badText,
+)
+check('bad duration flagged', /escalation 1 needs a duration/.test(badText ?? ''), badText)
+check('unknown device flagged', badText?.includes('Ghost Device') === true, badText)
+check('blocking banner shown', /Fix 3 rows in the file/.test(badText ?? ''), badText)
+check('issue count badge is negative, not "skipped"', badText?.includes('3 to fix') === true, badText)
+check(
+  'no Apply button while the file has issues',
+  (await page.getByRole('button', { name: /^Apply / }).count()) === 0,
+)
+check(
+  'no review preview while the file has issues',
+  (await page.locator('.wizard-preview').count()) === 0,
+)
+
+// ── Fix all three and upload again → the wizard proceeds. ─────────────
+await page.locator('.wizard input[type="file"]').setInputFiles(writeBook(records, 'filled.xlsx'))
+await page.waitForTimeout(600)
 const summaryText = await summary.textContent()
-check('review shows 2 valid', summaryText?.includes('2 valid') === true, summaryText ?? '')
-check('ghost skipped', summaryText?.includes('Ghost Device') === true && summaryText?.includes('Skipped') === true)
+check('corrected file shows 2 valid', summaryText?.includes('2 valid') === true, summaryText ?? '')
+check('corrected file has nothing left to fix', !summaryText?.includes('to fix'), summaryText ?? '')
 const wizardText = await page.locator('.wizard').textContent()
 check('preview shows 45min + 2hr', wizardText?.includes('45min') === true && wizardText?.includes('2hr') === true)
 check('preview shows recipient name', wizardText?.includes('Vijay Chintala') === true)
@@ -140,6 +191,52 @@ const base1 = await page.locator('tbody tr:first-child .col-base .esc-card').tex
 check('explicit base applied (5min Rahul)', base1?.includes('5min') === true && base1?.includes('Rahul') === true, base1 ?? '')
 const base2 = await page.locator('tbody tr:nth-child(2) .col-base .esc-card').textContent()
 check('empty base cells seed from L1 (30min Rahul)', base2?.includes('30min') === true && base2?.includes('Rahul') === true, base2 ?? '')
+
+// ── Alert Type + split "W | C" durations round-trip through the sheet ────
+{
+  await page.getByRole('button', { name: 'Bulk Upload' }).click()
+  await page.locator('.wizard').waitFor()
+  const dl2 = page.waitForEvent('download')
+  await page.getByRole('button', { name: /Download cbm-alerts-velocity/ }).click()
+  const exported = join(workDir, 'exported.xlsx')
+  await (await dl2).saveAs(exported)
+  const book2 = XLSX.read(readFileSync(exported))
+  const rows2 = XLSX.utils.sheet_to_json(book2.Sheets[book2.SheetNames[0]], { defval: '' })
+  const target = rows2.find((r) => String(r['Device Name']).includes('Cooling Fan A1810'))
+  check('export writes an Alert Type word', /Once|Always/.test(String(target?.['Alert Type'])), target?.['Alert Type'])
+
+  // Split the base 30min | 2hr and let critical repeat.
+  target['Alert Type'] = 'Once | Always'
+  target['Base Duration (min/hr)'] = '30min | 2hr'
+  target['Base Recipients'] = 'vijay@iosense.io'
+  target.Status = 'enabled'
+  await page.locator('.wizard input[type="file"]').setInputFiles(writeBook(rows2, 'split.xlsx'))
+  await page.getByTestId('bulk-summary').waitFor({ timeout: 10000 })
+  const splitText = await page.getByTestId('bulk-summary').textContent()
+  check('split file validates cleanly', !splitText?.includes('to fix'), splitText)
+  await page.getByRole('button', { name: /^Apply / }).click()
+  await page.waitForTimeout(1200)
+  await page.getByRole('button', { name: 'Done' }).click()
+  await page.waitForTimeout(600)
+  const cell = await page
+    .locator('tbody tr', { hasText: 'Cooling Fan A1810' })
+    .locator('.col-base .esc-card')
+    .textContent()
+  check('imported split shows both durations + repeat badge', cell?.includes('30min') === true && cell?.includes('2hr') === true, cell)
+  check('repeat badge rendered for the split alert type', (await page.getByTestId('alert-badge').count()) >= 1)
+
+  // A broken half must block the import like any other bad cell.
+  await page.getByRole('button', { name: 'Bulk Upload' }).click()
+  await page.locator('.wizard').waitFor()
+  target['Base Duration (min/hr)'] = '30min | abc'
+  target['Alert Type'] = 'Sometimes'
+  await page.locator('.wizard input[type="file"]').setInputFiles(writeBook(rows2, 'badsplit.xlsx'))
+  await page.getByTestId('bulk-summary').waitFor({ timeout: 10000 })
+  const badSplit = await page.getByTestId('bulk-summary').textContent()
+  check('bad duration half flagged', /base duration must look like/.test(badSplit ?? ''), badSplit)
+  check('unknown alert type flagged', /alert type "Sometimes"/.test(badSplit ?? ''), badSplit)
+  check('apply blocked', (await page.getByRole('button', { name: /^Apply / }).count()) === 0)
+}
 
 console.log('console errors:', JSON.stringify(errors))
 await browser.close()

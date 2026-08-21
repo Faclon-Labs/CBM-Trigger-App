@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { History, Trash2, Upload } from 'lucide-react'
+import { History, Upload } from 'lucide-react'
 import { Button } from '@faclon-labs/design-sdk/Button'
-import { IconButton } from '@faclon-labs/design-sdk/IconButton'
 import { Spinner } from '@faclon-labs/design-sdk/Spinner'
 import { Indicator } from '@faclon-labs/design-sdk/Indicator'
 import { Tooltip } from '@faclon-labs/design-sdk/Tooltip'
@@ -13,9 +12,6 @@ interface PageHeaderProps {
   lastSavedAt: number | null
   onRetrySync: () => void
   onOpenImport: () => void
-  /** Tracked engine triggers (0 hides the purge action). */
-  syncedTriggerCount: number
-  onPurgeTriggers: () => void
 }
 
 function relativeTime(timestamp: number, now: number): string {
@@ -212,8 +208,6 @@ export function PageHeader({
   lastSavedAt,
   onRetrySync,
   onOpenImport,
-  syncedTriggerCount,
-  onPurgeTriggers,
 }: PageHeaderProps) {
   return (
     <header className="page-header">
@@ -238,22 +232,6 @@ export function PageHeader({
           leadingIcon={<Upload size={16} />}
           onClick={onOpenImport}
         />
-        {syncedTriggerCount > 0 && (
-          <Tooltip
-            bodyText={`Delete all ${syncedTriggerCount} synced triggers from the platform (testing cleanup)`}
-            placement="Bottom"
-          >
-            <span data-testid="purge-triggers">
-              <IconButton
-                size="Small"
-                emphasis="Subtle"
-                icon={<Trash2 size={16} />}
-                accessibilityLabel="Delete all synced triggers"
-                onClick={onPurgeTriggers}
-              />
-            </span>
-          </Tooltip>
-        )}
       </div>
     </header>
   )

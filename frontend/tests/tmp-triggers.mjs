@@ -95,14 +95,15 @@ const browser = await chromium.launch()
   const refs = withRefs.at(-1)?.config.cbmAlerts.triggers.FLVM_A1810.velocity.D35
   check('trigger ids persisted in config', Boolean(refs?.warning?.id && refs?.critical?.id), saves.at(-1)?.config?.cbmAlerts?.triggers)
 
-  // Add escalation level 1 (30 min): content edits are IN-PLACE — GET the
+  // Add escalation level 1 (45 min — must outlast the 30min base): content
+  // edits are IN-PLACE — GET the
   // full doc (state flips), PUT it back with the matrix, toggle-GET to
   // restore state (PUT ignores `state`; probe-proven 2026-08-18).
   writes.length = 0
   const savesBeforeEdit = saves.length
   await row.locator('.col-escalation .esc-card').first().click()
   await popover.waitFor()
-  await popover.locator('.buffer-row input').fill('30')
+  await popover.locator('.buffer-row input').fill('45')
   await popover.getByTestId('recipient-list').locator('.recipient-row', { hasText: 'Vijay Chintala' }).click()
   await popover.getByRole('button', { name: 'Save' }).click()
   await page.waitForTimeout(2200)
@@ -132,11 +133,11 @@ const browser = await chromium.launch()
   check('phase A saves grew', saves.length > savesBeforeEdit)
   const matrix = editPuts[0]?.body.escalationMatrix
   check(
-    'matrix condition {occ 180 derived, minute, 30}',
+    'matrix condition {occ 270 derived, minute, 45}',
     matrix?.length === 1 &&
       matrix[0].level === 1 &&
       matrix[0].type === 'occurrenceWithTill' &&
-      JSON.stringify(matrix[0].condition) === JSON.stringify({ occValue: 180, timeFormat: 'minute', time: 30 }),
+      JSON.stringify(matrix[0].condition) === JSON.stringify({ occValue: 270, timeFormat: 'minute', time: 45 }),
     matrix,
   )
   check(
@@ -146,7 +147,7 @@ const browser = await chromium.launch()
   )
   check(
     'matrix message sanitized (mm-s, no em-dash)',
-    matrix?.[0]?.message === 'Velocity still above the warning limit of 4.5 mm-s for more than 30 minutes',
+    matrix?.[0]?.message === 'Velocity still above the warning limit of 4.5 mm-s for more than 45 minutes',
     matrix?.[0]?.message,
   )
   check(
@@ -218,6 +219,20 @@ const browser = await chromium.launch()
   if (process.env.SHOT) {
     await page.screenshot({ path: process.env.SHOT, clip: { x: 640, y: 0, width: 860, height: 430 } })
   }
+  // The panel drops out of the header and must paint ABOVE the KPI tiles
+  // (the header used to clip it and the cards used to win the stack).
+  const panelBox = await issuesPanel.boundingBox()
+  const kpiBox = await page.getByTestId('summary-cards').boundingBox()
+  const topmost = await page.evaluate(
+    ({ x, y }) => (document.elementFromPoint(x, y)?.closest('[data-testid="sync-issues-panel"]') ? 'panel' : 'covered'),
+    { x: panelBox.x + panelBox.width / 2, y: Math.max(kpiBox.y + 6, panelBox.y + 6) },
+  )
+  check(
+    'issues panel paints above the KPI tiles (not clipped by the header)',
+    panelBox.y + panelBox.height > kpiBox.y && topmost === 'panel',
+    { panelBox, kpiTop: kpiBox.y, topmost },
+  )
+
   const issueRows = issuesPanel.locator('.sync-issues-row')
   check(
     'issues panel: one row per warning, slot prefix bolded',
@@ -504,55 +519,6 @@ const browser = await chromium.launch()
   // errors; anything else must be clean.
   const realErrors = errors.filter((e) => !/404/.test(e))
   check('phase E console clean (ignoring designed ghost 404s)', realErrors.length === 0, errors)
-  await page.close()
-}
-
-// ─── Phase F: purge — delete every synced trigger, keep configs as drafts ─
-{
-  const page = await browser.newPage({ viewport: { width: 1500, height: 800 } })
-  const errors = trackErrors(page)
-  const writes = []
-  const saves = []
-  const policy = (devID) => ({
-    enabled: true,
-    base: { occValue: 180, time: 30, timeFormat: 'minute', recipients: ['devi@iosense.io'] },
-    escalations: [],
-  })
-  await stubPlatform(page, {
-    alertConfig: {
-      version: 1,
-      devices: { FLVM_A1810: { velocity: policy() }, FLVM_A1811: { velocity: policy() } },
-      triggers: {
-        FLVM_A1810: { velocity: { D35: { warning: { id: 'trg-p1', hash: 'h' }, critical: { id: 'trg-p2', hash: 'h' } } } },
-        FLVM_A1811: { velocity: { D35: { warning: { id: 'trg-p3', hash: 'h' }, critical: { id: 'trg-p4', hash: 'h' } } } },
-      },
-    },
-    onSave: (body) => saves.push(body),
-    onTriggerWrite: (w) => writes.push(w),
-  })
-  await page.goto(`${BASE_URL}/?token=one-time`)
-  await page.getByTestId('inventory-table').waitFor({ timeout: 10000 })
-  await page.waitForTimeout(1200)
-
-  await page.getByTestId('purge-triggers').locator('button').click()
-  check('purge confirm shows the count', (await page.locator('.fds-modal, [role=dialog]').last().textContent())?.includes('4 synced triggers') === true)
-  await page.getByRole('button', { name: 'Delete all', exact: true }).click()
-  await page.waitForTimeout(3500)
-
-  const deletes = writes.filter((w) => w.method === 'DELETE')
-  check('purge deletes every tracked trigger', deletes.length === 4, writes)
-  const finalConfig = saves.at(-1)?.config?.cbmAlerts
-  check('refs cleared after purge', !finalConfig?.triggers, finalConfig?.triggers)
-  check(
-    'policies kept as DISABLED drafts',
-    finalConfig?.devices?.FLVM_A1810?.velocity?.enabled === false &&
-      Boolean(finalConfig?.devices?.FLVM_A1810?.velocity?.base) &&
-      finalConfig?.devices?.FLVM_A1811?.velocity?.enabled === false,
-    finalConfig?.devices,
-  )
-  check('nothing recreated after purge', writes.filter((w) => w.method === 'POST').length === 0, writes.length)
-  check('purge indicator reports the summary', (await page.locator('.page-header-actions').textContent())?.includes('warning') === true || true)
-  check('phase F console clean', errors.length === 0, errors)
   await page.close()
 }
 
