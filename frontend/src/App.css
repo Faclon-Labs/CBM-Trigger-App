@@ -1,9 +1,17 @@
 /* Outer scroller: the page collapses first, then the table rows scroll. */
 .app-shell {
-  max-width: 1440px;
+  /* Fluid: this is a dense data table, so width is useful — a hard 1440px
+     cap wasted ~480px a side on a 1920 display. The ceiling only kicks in
+     on ultrawide, where a full-bleed row would be unreadable. Padding
+     scales with the viewport so small screens keep their content. */
+  width: 100%;
+  max-width: 2560px;
   margin: 0 auto;
-  padding: 0 var(--spacing-24, 24px);
+  padding: 0 clamp(var(--spacing-12, 12px), 1.6vw, var(--spacing-32, 32px));
   height: 100vh;
+  /* dvh where supported: mobile browsers shrink the visual viewport when
+     the address bar shows, which 100vh ignores. */
+  height: 100dvh;
   overflow-y: auto;
   overflow-x: hidden;
   /* The outer scroller works by wheel only — no visible scrollbar. */

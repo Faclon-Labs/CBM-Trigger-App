@@ -184,10 +184,25 @@
 
 /* ── KPI tiles — one Card per metric, tinted by tone ────────────────── */
 
+/* Exactly six metrics, so the track count is stepped rather than auto-fit:
+   auto-fit packs as many as fit and orphans the remainder on its own row
+   (5 + 1 looked broken around 1024px). 6 → 3 → 2 always divides evenly. */
 .kpi-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: var(--spacing-12, 12px);
+}
+
+@media (max-width: 1240px) {
+  .kpi-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .kpi-strip .fds-card {
@@ -288,8 +303,10 @@
 .table-card {
   background: transparent;
   padding: 0;
-  /* 100vh minus the sticky top-nav bar; rows scroll inside. */
+  /* Viewport minus the sticky top-nav bar; rows scroll inside. dvh mirrors
+     .app-shell so the docked table agrees with the scroller on mobile. */
   height: calc(100vh - 56px);
+  height: calc(100dvh - 56px);
   display: flex;
   flex-direction: column;
 }
@@ -840,7 +857,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
   border: 1px solid var(--border-gray-subtle, #e4e4e7);
   border-radius: var(--r-card);
   box-shadow: 0 16px 40px rgba(15, 23, 42, 0.18);
-  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px);
   overflow-y: auto;
 }
 
