@@ -11,6 +11,13 @@ body,
   height: 100vh;
 }
 
+/* The theme swap runs as a View Transition: the root snapshots are painted
+   over the page, so <html> itself must carry the theme colour — otherwise
+   any pixel they do not cover flashes the UA default white. */
+html {
+  background: var(--surface-default, #fff);
+}
+
 /* Fixed-viewport app: the table body is the only vertical scroller. */
 body {
   overflow: hidden;

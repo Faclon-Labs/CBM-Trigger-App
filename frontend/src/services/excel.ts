@@ -10,6 +10,7 @@ import {
   isSplit,
   levelMinutes,
   minutesFor,
+  type AlertChannel,
   type AlertType,
   type BaseNotification,
   type CbmAlertConfig,
@@ -46,6 +47,11 @@ const FIXED_HEADERS = [
   'Base Recipients',
   // NO occurrence column: the engine value is derived from the duration at
   // the 10s poll rate — nothing to fill in, so nothing to show.
+  // Channels are POLICY-scoped (one choice per recipient across base and
+  // every level), so they get ONE column rather than a marker smeared
+  // through each recipient cell: "devi@x.io=mail; vijay@x.io=mail+sms".
+  // Blank = mail for everyone.
+  'Recipient Channels',
 ]
 /** First N columns are read-only reference data (locked under protection). */
 const LOCKED_COLUMN_COUNT = 4
@@ -66,6 +72,48 @@ function durationCell(slot: SplitSlot | undefined): string {
   if (!slot || slot.time <= 0) return ''
   if (!isSplit(slot)) return formatDurationCell(levelMinutes(slot))
   return `${formatDurationCell(minutesFor(slot, 'warning'))} | ${formatDurationCell(minutesFor(slot, 'critical'))}`
+}
+
+/**
+ * Recipient Channels cell: "devi@x.io=mail; vijay@x.io=mail+sms". Only
+ * recipients that differ from the mail default are written, so the common
+ * all-mail policy leaves the cell empty.
+ */
+function channelsCell(entry: SensorAlertEntry | undefined): string {
+  if (!entry?.channels) return ''
+  const keys = new Set([
+    ...(entry.base?.recipients ?? []),
+    ...entry.escalations.flatMap((e) => e.recipients),
+  ])
+  const parts: string[] = []
+  for (const key of keys) {
+    const channel = entry.channels[key]
+    if (channel == null || channel === 'email') continue
+    parts.push(`${key}=${channel === 'both' ? 'mail+sms' : 'sms'}`)
+  }
+  return parts.join('; ')
+}
+
+/**
+ * "devi@x.io=mail; vijay@x.io=sms" → channel map. Unknown words and unknown
+ * recipients are ignored rather than failing the row: the channel is an
+ * optional refinement, and rejecting a whole device over a typo here would
+ * be a worse trade than falling back to mail.
+ */
+export function parseChannelsCell(value: unknown): Record<string, AlertChannel> {
+  const raw = String(value ?? '').trim()
+  if (raw === '') return {}
+  const map: Record<string, AlertChannel> = {}
+  for (const part of raw.split(';')) {
+    const [rawKey, rawChannel] = part.split('=')
+    const key = (rawKey ?? '').trim().toLowerCase()
+    if (!key || rawChannel == null) continue
+    const word = rawChannel.trim().toLowerCase().replace(/[^a-z+]/g, '')
+    if (word === 'mail' || word === 'email') map[key] = 'email'
+    else if (word === 'sms' || word === 'phone' || word === 'text') map[key] = 'sms'
+    else if (word === 'mail+sms' || word === 'sms+mail' || word === 'both') map[key] = 'both'
+  }
+  return map
 }
 
 /** Alert Type cell: "Once", "Always", or "Once | Always" when split. */
@@ -235,6 +283,7 @@ async function writeSensorWorkbook(
       alertTypeCell(entry?.base),
       durationCell(entry?.base),
       entry?.base?.recipients.join('; ') ?? '',
+      channelsCell(entry),
     ]
     for (let i = 0; i < levels; i++) {
       const esc = entry?.escalations[i]
@@ -310,6 +359,7 @@ function normalizeRecord(record: Record<string, unknown>): Record<string, unknow
     else if (key === 'alerttype') out.alertType = value
     else if (key.startsWith('baseduration')) out.baseDuration = value
     else if (key === 'baserecipients') out.baseRecipients = value
+    else if (key === 'recipientchannels' || key === 'channels') out.channels = value
     // 'baseoccurrencevalue' etc. deliberately ignored — occ is derived.
     else {
       const duration =
@@ -382,7 +432,9 @@ export async function parseUpload(
   }
   const validSensors = new Set(CBM_CONFIG.sensorOrder)
   const knownEmails =
-    contacts.length > 0 ? new Set(contacts.map((c) => c.email.toLowerCase())) : null
+    contacts.length > 0
+      ? new Set(contacts.flatMap((c) => (c.email ? [c.email.toLowerCase()] : [])))
+      : null
   const result: UploadResult = { sensor: null, rows: [], skipped: [], thresholdDiffs: [] }
 
   for (const [index, record] of records.entries()) {
@@ -515,10 +567,19 @@ export async function parseUpload(
           : {}),
       }
     }
+    // Channels are pruned to the recipients this row actually carries, so a
+    // stale entry left in the cell cannot resurrect a removed recipient.
+    const parsedChannels = parseChannelsCell(record.channels)
+    const rowKeys = new Set([...(base?.recipients ?? []), ...escalations.flatMap((e) => e.recipients)])
+    const channels: Record<string, AlertChannel> = {}
+    for (const [key, channel] of Object.entries(parsedChannels)) {
+      if (rowKeys.has(key)) channels[key] = channel
+    }
     const entry: SensorAlertEntry = {
       enabled: status === 'enabled' || status === 'true' || status === 'on',
       escalations,
       ...(base ? { base } : {}),
+      ...(Object.keys(channels).length > 0 ? { channels } : {}),
     }
 
     const pair = device.thresholds[sensor]

@@ -11,7 +11,7 @@ import type { DeviceInventoryRow } from '../../services/cbmParser'
 import type { CbmAlertConfig } from '../../services/alertConfig'
 import type { BulkEntry } from '../../hooks/useAlertConfig'
 import { buildTemplate, parseUpload, type UploadResult } from '../../services/excel'
-import { contactNameByEmail, type Contact } from '../../services/contacts'
+import { contactNameByKey, type Contact } from '../../services/contacts'
 import { formatSlotTime } from './format'
 
 interface ImportWizardModalProps {
@@ -189,7 +189,7 @@ export function ImportWizardModal({
             number={2}
             status={statuses.upload}
             title="Upload File"
-            description="Durations like “30min” or “2hr”; recipients as semicolon-separated emails — each one must be an account contact."
+            description="Durations like “30min” or “2hr”; recipients as semicolon-separated emails — each one must be an account contact. Recipient Channels is optional (“vijay@x.io=sms”); blank means email."
           >
             {phase === 'upload' && (
               <>
@@ -295,7 +295,7 @@ export function ImportWizardModal({
                         <td>
                           {entry.base
                             ? `${formatSlotTime(entry.base)} → ${entry.base.recipients
-                                .map((r) => contactNameByEmail(contacts, r))
+                                .map((r) => contactNameByKey(contacts, r))
                                 .join(', ')}`
                             : '—'}
                         </td>
@@ -306,7 +306,7 @@ export function ImportWizardModal({
                                 .map(
                                   (esc, i) =>
                                     `L${i + 1} ${formatSlotTime(esc)} → ${esc.recipients
-                                      .map((r) => contactNameByEmail(contacts, r))
+                                      .map((r) => contactNameByKey(contacts, r))
                                       .join(', ')}`,
                                 )
                                 .join(' · ')}

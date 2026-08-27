@@ -1,11 +1,17 @@
-import { Plus, User } from 'lucide-react'
-import { isConfiguredBase, type BaseNotification } from '../../services/alertConfig'
-import { contactNameByEmail, type Contact } from '../../services/contacts'
-import { AlertTypeBadge, SlotDuration } from './SlotDuration'
+import { Plus } from 'lucide-react'
+import {
+  isConfiguredBase,
+  type AlertChannel,
+  type BaseNotification,
+} from '../../services/alertConfig'
+import { contactNameByKey, type Contact } from '../../services/contacts'
+import { AlertTypeBadge, RecipientGlyph, SlotDuration } from './SlotDuration'
 
 interface BaseCellProps {
   base: BaseNotification | undefined
   contacts: Contact[]
+  /** Policy channel map — drives the recipient glyph. */
+  channels?: Record<string, AlertChannel>
   onOpen: () => void
 }
 
@@ -14,7 +20,7 @@ interface BaseCellProps {
  * occurrence value). Without it no engine trigger is created — the empty
  * state is the same dashed "+ Configure" affordance as escalation levels.
  */
-export function BaseCell({ base, contacts, onOpen }: BaseCellProps) {
+export function BaseCell({ base, contacts, channels, onOpen }: BaseCellProps) {
   const configured = isConfiguredBase(base)
   return (
     <td className="col-base">
@@ -26,9 +32,9 @@ export function BaseCell({ base, contacts, onOpen }: BaseCellProps) {
             <AlertTypeBadge base={base} />
           </span>
           <span className="esc-recipient">
-            <User size={12} aria-hidden="true" />
+            <RecipientGlyph recipients={base.recipients} channels={channels} contacts={contacts} />
             <span className="esc-recipient-name">
-              {contactNameByEmail(contacts, base.recipients[0])}
+              {contactNameByKey(contacts, base.recipients[0])}
             </span>
             {base.recipients.length > 1 && (
               <span className="esc-more">+{base.recipients.length - 1}</span>

@@ -57,7 +57,8 @@ check('remove level offered for configured', removeVisible)
 // Recipient picker is a scrollable checklist with all contacts
 const list = popover.getByTestId('recipient-list')
 check('recipient checklist rendered', await list.isVisible())
-check('checklist shows all contacts (incl. group-only)', (await list.locator('.recipient-row').count()) === 4)
+// 4 account contacts (one of them SMS-only) + 1 group-only member.
+check('checklist shows all contacts (incl. group-only)', (await list.locator('.recipient-row').count()) === 5)
 const vijayChecked = await list
   .locator('.recipient-row', { hasText: 'Vijay Chintala' })
   .locator('input')

@@ -1,13 +1,15 @@
-import { Plus, User } from 'lucide-react'
-import type { EscalationLevel } from '../../services/alertConfig'
-import { contactNameByEmail, type Contact } from '../../services/contacts'
+import { Plus } from 'lucide-react'
+import type { AlertChannel, EscalationLevel } from '../../services/alertConfig'
+import { contactNameByKey, type Contact } from '../../services/contacts'
 import { isConfiguredLevel } from './validation'
-import { SlotDuration } from './SlotDuration'
+import { RecipientGlyph, SlotDuration } from './SlotDuration'
 
 interface EscalationCellProps {
   level: number
   escalation: EscalationLevel | undefined
   contacts: Contact[]
+  /** Policy channel map — drives the recipient glyph. */
+  channels?: Record<string, AlertChannel>
   /** Chevron connector towards the next escalation column. */
   hasNext: boolean
   onOpen: () => void
@@ -17,7 +19,14 @@ interface EscalationCellProps {
  * One escalation level as a small configuration card; padding/empty levels
  * render as a dashed "+ Configure" affordance.
  */
-export function EscalationCell({ level, escalation, contacts, hasNext, onOpen }: EscalationCellProps) {
+export function EscalationCell({
+  level,
+  escalation,
+  contacts,
+  channels,
+  hasNext,
+  onOpen,
+}: EscalationCellProps) {
   const configured = escalation != null && isConfiguredLevel(escalation)
   return (
     <td className={`col-escalation${hasNext ? ' has-next' : ''}`}>
@@ -28,9 +37,13 @@ export function EscalationCell({ level, escalation, contacts, hasNext, onOpen }:
             <SlotDuration slot={escalation} />
           </span>
           <span className="esc-recipient">
-            <User size={12} aria-hidden="true" />
+            <RecipientGlyph
+              recipients={escalation.recipients}
+              channels={channels}
+              contacts={contacts}
+            />
             <span className="esc-recipient-name">
-              {contactNameByEmail(contacts, escalation.recipients[0])}
+              {contactNameByKey(contacts, escalation.recipients[0])}
             </span>
             {escalation.recipients.length > 1 && (
               <span className="esc-more">+{escalation.recipients.length - 1}</span>

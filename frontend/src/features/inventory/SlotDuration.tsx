@@ -1,8 +1,11 @@
-import { Repeat } from 'lucide-react'
+import { Mail, MessageSquare, Repeat, User } from 'lucide-react'
+import { contactByKey, type Contact } from '../../services/contacts'
 import {
   alertTypeFor,
+  channelFor,
   durationFor,
   isSplit,
+  type AlertChannel,
   type BaseNotification,
   type Duration,
   type EscalationLevel,
@@ -49,4 +52,30 @@ export function AlertTypeBadge({ base }: { base: BaseNotification | undefined })
       {!both && <span className="alert-badge-side">{warning === 'always' ? 'W' : 'C'}</span>}
     </span>
   )
+}
+
+/**
+ * Channel marker for a slot's recipients. The cells only have room for the
+ * one leading glyph they already spend on a generic person icon, so this is
+ * an AGGREGATE: a distinct icon when the whole slot agrees, and the neutral
+ * person icon when recipients differ (or are on both channels).
+ */
+export function RecipientGlyph({
+  recipients,
+  channels,
+  contacts,
+}: {
+  recipients: string[]
+  channels: Record<string, AlertChannel> | undefined
+  contacts: Contact[]
+}) {
+  const resolved = recipients.map((key) => {
+    const contact = contactByKey(contacts, key)
+    return channelFor(key, channels, contact && { email: contact.email, mobile: contact.mobile })
+  })
+  const all = (channel: AlertChannel) =>
+    resolved.length > 0 && resolved.every((c) => c === channel)
+  if (all('email')) return <Mail size={12} aria-hidden="true" />
+  if (all('sms')) return <MessageSquare size={12} aria-hidden="true" />
+  return <User size={12} aria-hidden="true" />
 }

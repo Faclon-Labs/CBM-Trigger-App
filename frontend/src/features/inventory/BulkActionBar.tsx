@@ -34,6 +34,8 @@ interface BulkActionBarProps {
   onApplyEscalation: () => void
   onCopyConfiguration: () => void
   onDeleteEscalation: () => void
+  /** Clears the base notification — and, with it, the escalation chain. */
+  onDeleteBase: () => void
   onExportSelected: () => void
   onPaste: () => void
   onClear: () => void
@@ -54,11 +56,12 @@ export function BulkActionBar({
   onApplyEscalation,
   onCopyConfiguration,
   onDeleteEscalation,
+  onDeleteBase,
   onExportSelected,
   onPaste,
   onClear,
 }: BulkActionBarProps) {
-  const [confirm, setConfirm] = useState<'delete' | 'paste' | null>(null)
+  const [confirm, setConfirm] = useState<'delete' | 'delete-base' | 'paste' | null>(null)
   const [thresholdsOpen, setThresholdsOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
   const [morePos, setMorePos] = useState<{ right: number; bottom: number } | null>(null)
@@ -166,6 +169,11 @@ export function BulkActionBar({
                 isDestructive
                 onClick={() => setConfirm('delete')}
               />
+              <ActionListItem
+                title="Delete Base Limit"
+                isDestructive
+                onClick={() => setConfirm('delete-base')}
+              />
             </DropdownMenu>
           </div>,
           document.body,
@@ -209,6 +217,36 @@ export function BulkActionBar({
         >
           <ModalBody
             bodyText={`This removes every ${sensorLabel} escalation level from ${count} selected device${count === 1 ? '' : 's'}. Status stays unchanged.`}
+          />
+        </Modal>
+      )}
+
+      {confirm === 'delete-base' && (
+        <Modal
+          isOpen
+          size="Small"
+          onClose={() => setConfirm(null)}
+          header={<ModalHeader title="Delete base limit?" onClose={() => setConfirm(null)} />}
+          footer={
+            <ModalFooter
+              primaryAction={
+                <Button
+                  color="Negative"
+                  label="Delete"
+                  onClick={() => {
+                    onDeleteBase()
+                    setConfirm(null)
+                  }}
+                />
+              }
+              secondaryAction={
+                <Button variant="Secondary" label="Cancel" onClick={() => setConfirm(null)} />
+              }
+            />
+          }
+        >
+          <ModalBody
+            bodyText={`This removes the ${sensorLabel} base notification from ${count} selected device${count === 1 ? '' : 's'}. Their escalation levels go with it — the alert cannot run without a base.`}
           />
         </Modal>
       )}

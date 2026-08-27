@@ -115,5 +115,37 @@ await page.waitForTimeout(400)
 const chipsAfterSwitch = await page.getByTestId('active-filters').count()
 check('sensor switch clears limit filters', chipsAfterSwitch === 0 && (await rowCount()) === 4, chipsAfterSwitch)
 
+// ─── Chip row: one tick per checkbox, no hover wash, matched heights ─────
+{
+  const area = page.locator('.filter-field').first()
+  await area.locator('[role=combobox]').click()
+  await page.waitForTimeout(300)
+  const menu = page.locator('.fds-select-input__popover').first()
+  await menu.locator('.fds-action-list-item').nth(1).click()
+  await page.waitForTimeout(300)
+
+  const box = menu.locator(".fds-action-list-item[aria-checked='true'] .fds-action-list-item__checkbox-box").first()
+  check(
+    'checked box draws exactly one tick (SDK svg only)',
+    (await box.locator('svg').count()) === 1 &&
+      (await box.evaluate((el) => getComputedStyle(el, '::after').content)) === 'none',
+  )
+
+  const rowBg = (i) =>
+    menu.locator('.fds-action-list-item').nth(i).evaluate((el) => getComputedStyle(el).backgroundColor)
+  const restingRow = await rowBg(0)
+  await menu.locator('.fds-action-list-item').nth(0).hover()
+  await page.waitForTimeout(250)
+  check('menu rows have no hover wash', (await rowBg(0)) === restingRow, restingRow)
+
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+  const heights = await page.evaluate(() => {
+    const h = (sel) => Math.round(document.querySelector(sel).getBoundingClientRect().height)
+    return { chip: h('.filter-active-chips .fds-tag'), clearAll: h('.filter-clear-chip .fds-btn') }
+  })
+  check('Clear all is the same height as the filter chips', heights.chip === heights.clearAll, heights)
+}
+
 console.log('console errors:', JSON.stringify(errors))
 await browser.close()

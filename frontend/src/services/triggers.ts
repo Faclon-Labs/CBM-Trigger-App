@@ -5,14 +5,16 @@ import {
   DEFAULT_BASE_TIME,
   DEFAULT_BASE_TIME_FORMAT,
   alertTypeFor,
+  channelFor,
   durationFor,
   durationLabel,
   isConfiguredLevel,
   occFromDuration,
+  type AlertChannel,
   type EscalationTimeFormat,
   type SensorAlertEntry,
 } from './alertConfig'
-import { contactByEmail, type Contact, type ContactMobile } from './contacts'
+import { contactByKey, type Contact, type ContactMobile } from './contacts'
 
 /**
  * Trigger-engine documents (custom endpoints; every rule below proven live
@@ -30,12 +32,14 @@ import { contactByEmail, type Contact, type ContactMobile } from './contacts'
  *            echoes the full stored doc (the update flow's doc source;
  *            non-idempotent — setTriggerState re-flips when needed).
  *
- * escalationMatrix string fields (title/message/description) are validated
- * against a CHARACTER WHITELIST — letters, digits, spaces, "-", ".", ",",
- * "_" only; "/", "(", ")", ":", "—" etc. are rejected as a bare "Invalid
- * data" (probe-bisected). Top-level fields are exempt. There is NO occ cap
- * (matrix occValue 720 accepted on POST and PUT). There is NO list
- * endpoint — the app stores every id it creates in cbmAlerts.triggers.
+ * escalationMatrix string fields (title/message/description) USED TO BE
+ * validated against a CHARACTER WHITELIST — letters, digits, spaces, "-",
+ * ".", ",", "_" only; "/", "(", ")", ":", "—" etc. were rejected as a bare
+ * "Invalid data" (probe-bisected). Top-level fields were always exempt.
+ * The platform team LIFTED it (user-confirmed 2026-08-27) — see
+ * SANITIZE_MATRIX_TEXT below for the rollback. There is NO occ cap (matrix
+ * occValue 720 accepted on POST and PUT). There is NO list endpoint — the
+ * app stores every id it creates in cbmAlerts.triggers.
  */
 
 /**
@@ -49,23 +53,27 @@ export const N_TYPE = { once: 'borderCross', always: 'alwaysAlert' } as const
 export type NType = (typeof N_TYPE)[keyof typeof N_TYPE]
 
 /** Bump when the payload mapping changes → forces a re-sync for all. */
-export const TRIGGER_BUILDER_VERSION = 9
+export const TRIGGER_BUILDER_VERSION = 11
 
 /**
- * The platform team is lifting the matrix character whitelist (in progress
- * 2026-08-19). When they confirm, flip this to false to send the rich copy
- * (em-dashes, "mm/s", parens) in escalation strings again — and bump
- * TRIGGER_BUILDER_VERSION so existing triggers re-sync with the new text.
- * Test assertions on sanitized strings live in tests/tmp-triggers.mjs and
- * the whitelist regex in tests/stub-routes.mjs — relax those together.
+ * The matrix character whitelist was LIFTED by the platform team (user
+ * confirmed 2026-08-27), so escalation strings send the same rich copy as
+ * the top-level fields again: real units ("mm/s"), em-dashes, and the
+ * "(devID/channel/severity)" marker.
+ *
+ * Kept as a flag rather than deleted: if the engine ever starts rejecting
+ * rich matrix strings as a bare "Invalid data" again, flipping this back to
+ * true is the whole rollback (then bump TRIGGER_BUILDER_VERSION to re-sync).
+ * tests/tmp-triggers.mjs asserts the rich strings, so an accidental flip
+ * back fails the suite.
  */
-export const SANITIZE_MATRIX_TEXT = true
+export const SANITIZE_MATRIX_TEXT = false
 
 /**
- * escalationMatrix title/message/description must match the engine's
- * character whitelist (see header). Dash-like separators and "/" become
- * "-" to stay readable ("mm/s" → "mm-s"); everything else outside the
- * whitelist is dropped.
+ * escalationMatrix title/message/description under the engine's old
+ * character whitelist. Dash-like separators and "/" become "-" to stay
+ * readable ("mm/s" → "mm-s"); everything else outside the whitelist is
+ * dropped. Inert while SANITIZE_MATRIX_TEXT is false.
  */
 export function sanitizeMatrixText(text: string): string {
   if (!SANITIZE_MATRIX_TEXT) return text
@@ -171,29 +179,44 @@ export function currentTimezone(): string {
   }
 }
 
-function toTriggerContact(contact: Contact): TriggerContact {
+/**
+ * Contact → engine contact, carrying ONLY the addresses this policy notifies.
+ *
+ * The engine has no channel field: it delivers to whatever address books it
+ * finds on the contact, which is why an unpruned payload alerts on mail AND
+ * SMS at once. Pruning the arrays is therefore how the app expresses channel.
+ * whatsapp/calls are always emptied — they are never selectable in this app,
+ * so forwarding them would add channels the user never chose.
+ */
+function toTriggerContact(contact: Contact, channel: AlertChannel): TriggerContact {
   const raw = contact.raw
+  const emails = raw.emails ?? (contact.email ? [contact.email] : [])
   return {
     _id: raw._id,
     name: contact.name,
-    emails: raw.emails ?? [contact.email],
-    mobiles: raw.mobiles ?? [],
-    whatsapp: raw.whatsapp ?? [],
-    calls: raw.calls ?? [],
+    emails: channel === 'sms' ? [] : emails,
+    mobiles: channel === 'email' ? [] : (raw.mobiles ?? []),
+    whatsapp: [],
+    calls: [],
   }
 }
 
-/** Stored recipient emails → full platform contacts; missing ones reported. */
+/**
+ * Stored recipient keys → full platform contacts; missing ones reported.
+ * `channels` is the POLICY-level map, so the base call and every escalation
+ * call resolve a given recipient to the same channel by construction.
+ */
 export function resolveRecipients(
-  emails: string[],
+  keys: string[],
   contacts: Contact[],
+  channels?: Record<string, AlertChannel>,
 ): { resolved: TriggerContact[]; missing: string[] } {
   const resolved: TriggerContact[] = []
   const missing: string[] = []
-  for (const email of emails) {
-    const contact = contactByEmail(contacts, email)
-    if (contact) resolved.push(toTriggerContact(contact))
-    else missing.push(email)
+  for (const key of keys) {
+    const contact = contactByKey(contacts, key)
+    if (contact) resolved.push(toTriggerContact(contact, channelFor(key, channels, contact)))
+    else missing.push(key)
   }
   return { resolved, missing }
 }
@@ -234,7 +257,7 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
   )
   const title = `${channelName} (${severityLabel}) [${row.devID}${siblingSameName ? ` ${channel}` : ''}]`
 
-  const base = resolveRecipients(entry.base?.recipients ?? [], contacts)
+  const base = resolveRecipients(entry.base?.recipients ?? [], contacts, entry.channels)
   for (const email of base.missing) {
     warnings.push(`${slot}: recipient "${email}" is not an account contact — skipped`)
   }
@@ -260,7 +283,7 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
 
   const escalationMatrix: TriggerEscalationEntry[] = []
   for (const level of entry.escalations.filter(isConfiguredLevel)) {
-    const levelContacts = resolveRecipients(level.recipients, contacts)
+    const levelContacts = resolveRecipients(level.recipients, contacts, entry.channels)
     const levelNumber = escalationMatrix.length + 1
     for (const email of levelContacts.missing) {
       warnings.push(
@@ -276,14 +299,16 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
     escalationMatrix.push({
       level: levelNumber,
       // Escalation email subject: "ALERT: {title} {ordinal} Escalation".
-      // All three strings sanitized to the matrix whitelist (top-level
-      // fields keep their richer copy — only the matrix is validated).
+      // Same rich copy as the top-level fields now that the whitelist is
+      // lifted: the real unit ("mm/s"), em-dashes, and the parenthesised
+      // slot marker. sanitizeMatrixText is a no-op unless the flag is
+      // flipped back — kept around only as the rollback path.
       title: sanitizeMatrixText(`${title} ${ordinal(levelNumber)} Escalation`),
       message: sanitizeMatrixText(
-        `${channelName} still above the ${severityWord} limit of ${limit} ${unit} for more than ${levelDuration}`,
+        `${channelName} still above the ${severityWord} limit of ${limit} ${unit} — for more than ${levelDuration}`,
       ),
       description: sanitizeMatrixText(
-        `${channelName} above the ${severityWord} limit for more than ${levelDuration} - escalation ${levelNumber}. Auto-managed by CBM Trigger Management ${row.devID}-${channel}-${severity} - do not edit manually.`,
+        `${channelName} above the ${severityWord} limit for more than ${levelDuration} — escalation ${levelNumber}. Auto-managed by CBM Trigger Management (${row.devID}/${channel}/${severity}) — do not edit manually.`,
       ),
       messageType: 'createMessage',
       selectedContacts: levelContacts.resolved,

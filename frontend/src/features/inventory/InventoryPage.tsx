@@ -11,6 +11,7 @@ import { exportSelected } from '../../services/excel'
 import { setSyncContext } from '../../services/triggerSync'
 import {
   patchEntrySlot,
+  type AlertChannel,
   type BaseNotification,
   type EscalationLevel,
   type SensorAlertEntry,
@@ -197,6 +198,20 @@ export function InventoryPage() {
     )
   }
 
+  /**
+   * Clearing the base clears the escalations with it — patchEntrySlot enforces
+   * that rule, because the engine deletes the whole trigger when the base goes.
+   */
+  const bulkDeleteBase = () => {
+    applyBulk(
+      selectedRows.map((r) => ({
+        devID: r.devID,
+        sensor: filters.sensor,
+        entry: patchEntrySlot(getEntry(r.devID, filters.sensor), 'base', null),
+      })),
+    )
+  }
+
   const bulkApplyThresholds = (override: ThresholdOverride) => {
     applyBulk(
       selectedRows.map((r) => ({
@@ -256,13 +271,21 @@ export function InventoryPage() {
     devices: DeviceInventoryRow[],
     target: 'base' | number,
     value: BaseNotification | EscalationLevel | null,
+    channels?: Record<string, AlertChannel>,
   ) => {
     applyBulk(
-      devices.map((r) => ({
-        devID: r.devID,
-        sensor: filters.sensor,
-        entry: patchEntrySlot(getEntry(r.devID, filters.sensor), target, value),
-      })),
+      devices.map((r) => {
+        const current = getEntry(r.devID, filters.sensor)
+        const entry = patchEntrySlot(current, target, value)
+        // A bulk/group apply is the authority: the channel chosen here wins
+        // on every target device. Merged rather than replaced so recipients
+        // configured on OTHER slots keep the channel they already had.
+        return {
+          devID: r.devID,
+          sensor: filters.sensor,
+          entry: channels ? { ...entry, channels: { ...entry.channels, ...channels } } : entry,
+        }
+      }),
     )
   }
 
@@ -273,8 +296,12 @@ export function InventoryPage() {
       target,
     )
 
-  const bulkApplySlot = (target: 'base' | number, value: BaseNotification | EscalationLevel) => {
-    applySlotToDevices(selectedRows, target, value)
+  const bulkApplySlot = (
+    target: 'base' | number,
+    value: BaseNotification | EscalationLevel,
+    channels?: Record<string, AlertChannel>,
+  ) => {
+    applySlotToDevices(selectedRows, target, value, channels)
     setBulkEscalationOpen(false)
   }
 
@@ -287,7 +314,8 @@ export function InventoryPage() {
     group: DeviceGroup,
     target: 'base' | number,
     value: BaseNotification | EscalationLevel | null,
-  ) => applySlotToDevices(group.rows, target, value)
+    channels?: Record<string, AlertChannel>,
+  ) => applySlotToDevices(group.rows, target, value, channels)
 
   const toggleGroupEnabled = (group: DeviceGroup, enabled: boolean) => {
     applyBulk(
@@ -451,6 +479,7 @@ export function InventoryPage() {
         onApplyEscalation={() => setBulkEscalationOpen(true)}
         onCopyConfiguration={() => selectedRows[0] && copyRowPolicy(selectedRows[0], 'full')}
         onDeleteEscalation={bulkDeleteEscalations}
+        onDeleteBase={bulkDeleteBase}
         onExportSelected={() =>
           void exportSelected(selectedRows, config, filters.sensor, escalationColumns)
         }

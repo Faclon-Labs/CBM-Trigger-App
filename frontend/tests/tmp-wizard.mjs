@@ -61,15 +61,16 @@ check(
     headers[5] === 'Alert Type' &&
     headers[6] === 'Base Duration (min/hr)' &&
     headers[7] === 'Base Recipients' &&
-    headers[8] === '1st Escalation Duration (min/hr)' &&
-    headers[9] === '1st Escalation Recipients' &&
+    headers[8] === 'Recipient Channels' &&
+    headers[9] === '1st Escalation Duration (min/hr)' &&
+    headers[10] === '1st Escalation Recipients' &&
     !headers.includes('Base Occurrence Value'),
   JSON.stringify(headers),
 )
 check(
   'added-but-unconfigured column included',
-  headers[10] === '2nd Escalation Duration (min/hr)' && headers[11] === '2nd Escalation Recipients',
-  JSON.stringify(headers.slice(10)),
+  headers[11] === '2nd Escalation Duration (min/hr)' && headers[12] === '2nd Escalation Recipients',
+  JSON.stringify(headers.slice(11)),
 )
 // Header row + device column frozen so scrolling keeps the identity visible.
 const view = ws.views?.[0] ?? {}

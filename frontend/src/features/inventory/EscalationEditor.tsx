@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Repeat, Repeat1, User, Users } from 'lucide-react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Mail, MessageSquare, Repeat, Repeat1, User, Users } from 'lucide-react'
 import { TextInput } from '@faclon-labs/design-sdk/TextInput'
 import { Tag } from '@faclon-labs/design-sdk/Tag'
 import { Checkbox } from '@faclon-labs/design-sdk/Checkbox'
 import { Switch } from '@faclon-labs/design-sdk/Switch'
 import { Tooltip } from '@faclon-labs/design-sdk/Tooltip'
-import type { AlertType } from '../../services/alertConfig'
-import { contactNameByEmail, type Contact } from '../../services/contacts'
+import { channelFor, type AlertChannel, type AlertType } from '../../services/alertConfig'
+import { contactNameByKey, recipientKey, type Contact } from '../../services/contacts'
 import { PillToggle } from './PillToggle'
 import { fetchContactGroups, type ContactGroup } from '../../services/contactGroups'
 import type { DurationDraft, PolicyDraft } from './escalationDraft'
@@ -112,6 +112,76 @@ function initials(name: string): string {
 interface EscalationEditorProps {
   draft: PolicyDraft
   contacts: Contact[]
+  /**
+   * Recipient keys whose channel is owned by an EARLIER slot of this policy.
+   * Their control renders read-only here so one person keeps one channel
+   * across the base and every escalation level.
+   */
+  lockedKeys?: Set<string>
+}
+
+/** Which addresses a contact actually has — drives which icons can appear. */
+const reachOf = (contact: Contact) => ({ email: contact.email, mobile: contact.mobile })
+
+/**
+ * Mail / SMS picker for one selected recipient. Independent toggles (a
+ * recipient can be on both), but never zero: turning the last one off flips
+ * to the other channel rather than leaving the recipient unreachable. An icon
+ * the contact has no address for is not rendered at all.
+ */
+function ChannelPicker({
+  channel,
+  contact,
+  locked,
+  onChange,
+}: {
+  channel: AlertChannel
+  contact: Contact
+  locked: boolean
+  onChange: (next: AlertChannel) => void
+}) {
+  const mailOn = channel !== 'sms'
+  const smsOn = channel !== 'email'
+  const toggle = (which: 'email' | 'sms') => {
+    const next =
+      which === 'email'
+        ? mailOn
+          ? 'sms'
+          : smsOn
+            ? 'both'
+            : 'email'
+        : smsOn
+          ? 'email'
+          : mailOn
+            ? 'both'
+            : 'sms'
+    onChange(next)
+  }
+  const button = (which: 'email' | 'sms', on: boolean, label: string, icon: ReactNode) => (
+    <button
+      type="button"
+      data-channel={which}
+      className={`channel-btn${on ? ' is-on' : ''}`}
+      aria-pressed={on}
+      aria-disabled={locked || undefined}
+      aria-label={`${label} ${contact.name}`}
+      title={locked ? 'Channel is set where this recipient was first added' : label}
+      onClick={(e) => {
+        // The row's own click handler toggles selection — never let a
+        // channel click bubble into it.
+        e.stopPropagation()
+        if (!locked) toggle(which)
+      }}
+    >
+      {icon}
+    </button>
+  )
+  return (
+    <span className={`channel-picker${locked ? ' is-locked' : ''}`} data-channel="group">
+      {contact.email != null && button('email', mailOn, 'Email', <Mail size={13} />)}
+      {contact.mobile != null && button('sms', smsOn, 'SMS', <MessageSquare size={13} />)}
+    </span>
+  )
 }
 
 /**
@@ -119,7 +189,7 @@ interface EscalationEditorProps {
  * duration + recipients. The engine occurrence value is derived from the
  * duration (10s polling) and shown as a read-only hint.
  */
-export function EscalationEditor({ draft, contacts }: EscalationEditorProps) {
+export function EscalationEditor({ draft, contacts, lockedKeys }: EscalationEditorProps) {
   const { recipients, search } = draft
   // Contact groups (custom endpoint, cached) — tab hidden when none exist.
   const [groups, setGroups] = useState<ContactGroup[]>([])
@@ -134,39 +204,44 @@ export function EscalationEditor({ draft, contacts }: EscalationEditorProps) {
     }
   }, [])
 
+  // An SMS-only contact has no email to search on — match its number instead.
+  const matches = (c: Contact, term: string) =>
+    c.name.toLowerCase().includes(term) ||
+    (c.email ?? '').toLowerCase().includes(term) ||
+    (c.mobile ?? '').includes(term)
+
   const visible = useMemo(() => {
     const term = search.trim().toLowerCase()
     if (term === '') return contacts
-    return contacts.filter(
-      (c) => c.name.toLowerCase().includes(term) || c.email.toLowerCase().includes(term),
-    )
+    return contacts.filter((c) => matches(c, term))
   }, [contacts, search])
 
   const visibleGroups = useMemo(() => {
     const term = search.trim().toLowerCase()
     if (term === '') return groups
     return groups.filter(
-      (g) =>
-        g.title.toLowerCase().includes(term) ||
-        g.members.some(
-          (m) => m.name.toLowerCase().includes(term) || m.email.toLowerCase().includes(term),
-        ),
+      (g) => g.title.toLowerCase().includes(term) || g.members.some((m) => matches(m, term)),
     )
   }, [groups, search])
 
   const selected = new Set(recipients.map((r) => r.toLowerCase()))
-  const toggleContact = (email: string) => {
-    if (selected.has(email.toLowerCase())) draft.removeRecipient(email)
-    else draft.addRecipient(email)
+  const isSelected = (contact: Contact) => selected.has(recipientKey(contact))
+  // Mail is the default channel — except for an SMS-only contact, whose only
+  // reachable address is the number.
+  const defaultChannel = (contact: Contact): AlertChannel =>
+    contact.email != null ? 'email' : 'sms'
+  const toggleContact = (contact: Contact) => {
+    const key = recipientKey(contact)
+    if (selected.has(key)) draft.removeRecipient(key)
+    else draft.addRecipient(key, defaultChannel(contact))
   }
-  const groupChecked = (group: ContactGroup) =>
-    group.members.every((m) => selected.has(m.email.toLowerCase()))
+  const groupChecked = (group: ContactGroup) => group.members.every(isSelected)
   const toggleGroup = (group: ContactGroup) => {
     if (groupChecked(group)) {
-      for (const member of group.members) draft.removeRecipient(member.email)
+      for (const member of group.members) draft.removeRecipient(recipientKey(member))
     } else {
       for (const member of group.members) {
-        if (!selected.has(member.email.toLowerCase())) draft.addRecipient(member.email)
+        if (!isSelected(member)) draft.addRecipient(recipientKey(member), defaultChannel(member))
       }
     }
   }
@@ -240,7 +315,7 @@ export function EscalationEditor({ draft, contacts }: EscalationEditorProps) {
             {recipients.map((email) => (
               <Tag
                 key={email}
-                label={contactNameByEmail(contacts, email)}
+                label={contactNameByKey(contacts, email)}
                 leadingIcon={<User size={14} />}
                 onDismiss={() => draft.removeRecipient(email)}
               />
@@ -287,25 +362,35 @@ export function EscalationEditor({ draft, contacts }: EscalationEditorProps) {
                 {visible.map((contact) => (
                   <div
                     key={contact.id}
-                    className={`recipient-row${selected.has(contact.email.toLowerCase()) ? ' is-selected' : ''}`}
+                    className={`recipient-row${isSelected(contact) ? ' is-selected' : ''}`}
                     onClick={(e) => {
-                      // The checkbox toggles itself; only bare-row clicks toggle here.
-                      if ((e.target as HTMLElement).closest('input, label')) return
-                      toggleContact(contact.email)
+                      // The checkbox and the channel buttons handle themselves;
+                      // only bare-row clicks toggle here.
+                      if ((e.target as HTMLElement).closest('input, label, [data-channel]')) return
+                      toggleContact(contact)
                     }}
                   >
                     <Checkbox
                       aria-label={`Recipient ${contact.name}`}
-                      checked={selected.has(contact.email.toLowerCase())}
-                      onChange={() => toggleContact(contact.email)}
+                      checked={isSelected(contact)}
+                      onChange={() => toggleContact(contact)}
                     />
                     <span className="recipient-avatar" aria-hidden="true">
                       {initials(contact.name)}
                     </span>
                     <span className="recipient-row-text">
                       <span className="recipient-row-name">{contact.name}</span>
-                      <span className="recipient-row-email">{contact.email}</span>
+                      {/* SMS-only contacts have no email — show the number instead. */}
+                      <span className="recipient-row-email">{contact.email ?? contact.mobile}</span>
                     </span>
+                    {isSelected(contact) && (
+                      <ChannelPicker
+                        contact={contact}
+                        channel={channelFor(recipientKey(contact), draft.channels, reachOf(contact))}
+                        locked={lockedKeys?.has(recipientKey(contact)) ?? false}
+                        onChange={(next) => draft.setChannel(recipientKey(contact), next)}
+                      />
+                    )}
                   </div>
                 ))}
                 {visible.length === 0 && (

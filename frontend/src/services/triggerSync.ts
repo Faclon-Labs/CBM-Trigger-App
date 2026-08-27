@@ -1,16 +1,18 @@
 import { CBM_CONFIG, CBM_LEVELS, eventCategoryNames, type CbmLevel, type CbmSensorKey } from '../config/cbm'
 import {
   alertTypeFor,
+  channelFor,
   durationFor,
   isConfiguredBase,
   isConfiguredLevel,
+  type AlertChannel,
   type CbmAlertConfig,
   type SensorAlertEntry,
   type TriggerRef,
   type TriggerRefMap,
 } from './alertConfig'
 import type { DeviceInventoryRow } from './cbmParser'
-import { contactByEmail, type Contact } from './contacts'
+import { contactByKey, type Contact } from './contacts'
 import { resolveCategoryId, resolveEventCategoryIds } from './eventCategories'
 import {
   buildTriggerPayload,
@@ -174,10 +176,23 @@ function djb2(text: string): string {
   return (hash >>> 0).toString(36)
 }
 
-function sortedResolvedEmails(recipients: string[], contacts: Contact[]): string[] {
+/**
+ * Recipient membership AS THE ENGINE WILL SEE IT: each key paired with the
+ * channel it resolves to. The channel has to be in here — it prunes the
+ * address arrays in the payload, so a mail→SMS switch with the same people
+ * is a real document change that would otherwise hash identical and never
+ * re-sync.
+ */
+function sortedResolvedEmails(
+  recipients: string[],
+  contacts: Contact[],
+  channels?: Record<string, AlertChannel>,
+): string[] {
   return recipients
-    .filter((email) => contactByEmail(contacts, email))
-    .map((email) => email.toLowerCase())
+    .flatMap((key) => {
+      const contact = contactByKey(contacts, key)
+      return contact ? [`${key.toLowerCase()}:${channelFor(key, channels, contact)}`] : []
+    })
     .sort()
 }
 
@@ -208,7 +223,7 @@ function slotHash(
       // base, a different nType) to each severity's trigger.
       entry.base ? durationFor(entry.base, severity).occValue : null,
       alertTypeFor(entry.base, severity),
-      sortedResolvedEmails(entry.base?.recipients ?? [], contacts),
+      sortedResolvedEmails(entry.base?.recipients ?? [], contacts, entry.channels),
       entry.escalations
         .filter(isConfiguredLevel)
         .map((level) => {
@@ -217,7 +232,7 @@ function slotHash(
             condition.occValue,
             condition.time,
             condition.timeFormat,
-            sortedResolvedEmails(level.recipients, contacts),
+            sortedResolvedEmails(level.recipients, contacts, entry.channels),
           ]
         }),
       categoryId ?? '',
@@ -257,7 +272,7 @@ export function computeDesiredTriggers(
       const label = `${row.devName} ${CBM_CONFIG.sensors[sensor].label}`
 
       const resolvedBase = (entry.base?.recipients ?? []).filter((email) =>
-        contactByEmail(contacts, email),
+        contactByKey(contacts, email),
       )
       if (resolvedBase.length === 0) {
         warnings.push(`${label}: no base recipient matches an account contact — trigger skipped`)

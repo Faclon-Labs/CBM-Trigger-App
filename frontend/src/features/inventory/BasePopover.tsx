@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { Button } from '@faclon-labs/design-sdk/Button'
 import { IconButton } from '@faclon-labs/design-sdk/IconButton'
-import type { BaseNotification } from '../../services/alertConfig'
+import type { AlertChannel, BaseNotification } from '../../services/alertConfig'
 import type { Contact } from '../../services/contacts'
 import { EscalationEditor } from './EscalationEditor'
 import { usePolicyDraft } from './escalationDraft'
@@ -16,12 +16,16 @@ export interface BasePopoverTarget {
   current: BaseNotification | null
   /** Duration windows (shared + per severity) set by the neighbours. */
   bounds?: SeverityBounds
+  /** The POLICY's channel map — shared with every escalation level. */
+  channels?: Record<string, AlertChannel>
+  /** Keys whose channel an escalation level owns (locked here). */
+  lockedKeys?: Set<string>
 }
 
 interface BasePopoverProps {
   target: BasePopoverTarget | null
   contacts: Contact[]
-  onSave: (base: BaseNotification) => void
+  onSave: (base: BaseNotification, channels: Record<string, AlertChannel>) => void
   onRemove: () => void
   onClose: () => void
 }
@@ -43,7 +47,12 @@ function BasePopoverPanel({
   onRemove,
   onClose,
 }: BasePopoverProps & { target: BasePopoverTarget }) {
-  const draft = usePolicyDraft({ mode: 'base', base: target.current, bounds: target.bounds })
+  const draft = usePolicyDraft({
+    mode: 'base',
+    base: target.current,
+    bounds: target.bounds,
+    channels: target.channels,
+  })
   const panelRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -63,7 +72,7 @@ function BasePopoverPanel({
 
   const save = () => {
     const base = draft.submitBase()
-    if (base) onSave(base)
+    if (base) onSave(base, draft.channels)
   }
 
   return createPortal(
@@ -87,7 +96,7 @@ function BasePopoverPanel({
         />
       </div>
 
-      <EscalationEditor draft={draft} contacts={contacts} />
+      <EscalationEditor draft={draft} contacts={contacts} lockedKeys={target.lockedKeys} />
 
       <div className="escalation-popover-footer">
         {target.current ? (

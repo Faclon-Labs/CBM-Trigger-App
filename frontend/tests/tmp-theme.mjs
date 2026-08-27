@@ -56,6 +56,16 @@ const browser = await chromium.launch()
   const light = await page.evaluate(surfaces)
   check('toggle lives in the top nav', (await page.locator('.top-nav [data-testid="theme-toggle"]').count()) === 1)
 
+  // No hover bubble on the icon (the aria-label still names it).
+  await page.getByTestId('theme-toggle').hover()
+  await page.waitForTimeout(500)
+  check('hovering the icon shows no tooltip', (await page.locator('.fds-tooltip').count()) === 0)
+  check(
+    'the button is still labelled for screen readers',
+    (await page.getByTestId('theme-toggle').getAttribute('aria-label'))?.startsWith('Switch to') === true,
+  )
+  await page.mouse.move(400, 700)
+
   await page.getByTestId('theme-toggle').click()
   await page.waitForTimeout(900)
   check('attribute flips to dark', (await page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'dark')
@@ -82,6 +92,44 @@ const browser = await chromium.launch()
   await page.getByTestId('theme-toggle').click()
   await page.waitForTimeout(900)
   check('flips back to light', (await page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'light')
+  // The reveal paints the OLD theme everywhere the growing circle has not
+  // reached yet — <html> must carry the theme colour or the far corner from
+  // the button flashes UA white mid-transition (the bottom-left glitch).
+  const rootPaint = await page.evaluate(() => ({
+    html: getComputedStyle(document.documentElement).backgroundColor,
+    body: getComputedStyle(document.body).backgroundColor,
+  }))
+  check(
+    'html itself is painted with the theme surface (no unpainted corner)',
+    rootPaint.html === rootPaint.body && !/rgba\(0, 0, 0, 0\)|transparent/.test(rootPaint.html),
+    rootPaint,
+  )
+  const vt = await page.evaluate(() => {
+    const rules = []
+    for (const sheet of document.styleSheets) {
+      let list
+      try {
+        list = sheet.cssRules
+      } catch {
+        continue
+      }
+      for (const rule of list) {
+        if (rule.selectorText?.includes('view-transition')) rules.push(rule.cssText)
+      }
+    }
+    return rules.join(' ')
+  })
+  check(
+    'snapshots: no cross-fade, explicit z-order, viewport-sized',
+    /view-transition-old\(root\)/.test(vt) &&
+      /view-transition-new\(root\)/.test(vt) &&
+      // the shorthand serialises expanded — "none" as the animation-name
+      /animation:[^;]*none/.test(vt) &&
+      /mix-blend-mode: normal/.test(vt) &&
+      /z-index/.test(vt) &&
+      /object-fit/.test(vt),
+    vt.slice(0, 240),
+  )
   check('phase A console clean', errors.length === 0, errors)
   await page.close()
 }

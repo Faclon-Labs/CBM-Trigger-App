@@ -4,8 +4,9 @@ import { Button } from '@faclon-labs/design-sdk/Button'
 import { Divider } from '@faclon-labs/design-sdk/Divider'
 import { CBM_CONFIG, type CbmSensorKey } from '../../config/cbm'
 import type { DeviceInventoryRow } from '../../services/cbmParser'
-import type { SensorAlertEntry } from '../../services/alertConfig'
-import { contactNameByEmail, type Contact } from '../../services/contacts'
+import { channelFor, type AlertChannel, type SensorAlertEntry } from '../../services/alertConfig'
+import { contactByKey, contactNameByKey, type Contact } from '../../services/contacts'
+import { Mail, MessageSquare } from 'lucide-react'
 import { UNKNOWN_BUCKET } from '../../hooks/useInventoryFilters'
 import { hasEscalation, isConfiguredBase, isConfiguredLevel, rowIssues } from './validation'
 import { AlertTypeBadge, SlotDuration } from './SlotDuration'
@@ -109,9 +110,11 @@ export function DeviceDrawer({ row, sensor, contacts, getEntry, onCopy, onClose 
                           <SlotDuration slot={entry.base} />
                           <AlertTypeBadge base={entry.base} />
                           <span className="drawer-chain-recipients">
-                            {entry.base.recipients
-                              .map((r) => contactNameByEmail(contacts, r))
-                              .join(', ')}
+                            <RecipientNames
+                              recipients={entry.base.recipients}
+                              channels={entry.channels}
+                              contacts={contacts}
+                            />
                           </span>
                         </div>
                       )}
@@ -125,9 +128,11 @@ export function DeviceDrawer({ row, sensor, contacts, getEntry, onCopy, onClose 
                                 <span className="esc-level">Level {i + 1}</span>
                                 <SlotDuration slot={level} />
                                 <span className="drawer-chain-recipients">
-                                  {level.recipients
-                                    .map((r) => contactNameByEmail(contacts, r))
-                                    .join(', ')}
+                                  <RecipientNames
+                                    recipients={level.recipients}
+                                    channels={entry.channels}
+                                    contacts={contacts}
+                                  />
                                 </span>
                               </li>
                             ) : null,
@@ -205,5 +210,41 @@ export function DeviceDrawer({ row, sensor, contacts, getEntry, onCopy, onClose 
         </>
       )}
     </Drawer>
+  )
+}
+
+/**
+ * Recipient list with a per-person channel glyph. The drawer is the only
+ * surface wide enough for one icon each — the table cells only show the
+ * first recipient, so they use an aggregate glyph instead.
+ */
+function RecipientNames({
+  recipients,
+  channels,
+  contacts,
+}: {
+  recipients: string[]
+  channels: Record<string, AlertChannel> | undefined
+  contacts: Contact[]
+}) {
+  return (
+    <>
+      {recipients.map((key, i) => {
+        const contact = contactByKey(contacts, key)
+        const channel = channelFor(
+          key,
+          channels,
+          contact && { email: contact.email, mobile: contact.mobile },
+        )
+        return (
+          <span key={key} className="drawer-recipient">
+            {i > 0 && <span className="drawer-recipient-sep">, </span>}
+            {contactNameByKey(contacts, key)}
+            {channel !== 'sms' && <Mail size={11} aria-label="Email" />}
+            {channel !== 'email' && <MessageSquare size={11} aria-label="SMS" />}
+          </span>
+        )
+      })}
+    </>
   )
 }

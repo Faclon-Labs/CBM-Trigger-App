@@ -78,5 +78,48 @@ await page.getByTestId('active-filters').locator('[class*=tag]', { hasText: 'NDE
 await page.waitForTimeout(200)
 check('chip dismiss widens results', (await rowCount()) === 2, `rows=${await rowCount()}`)
 
+// ─── A clicked filter must not stay "pressed" ────────────────────────────
+// The SDK paints a brand border + grey fill + focus halo on :focus-within,
+// which outlived the menu; the card has to look exactly like its neighbours
+// once the menu closes. Keyboard tabbing still shows a ring.
+const fieldStyle = (label) =>
+  page.evaluate((text) => {
+    const header = [...document.querySelectorAll('.filter-toolbar .fds-field-header__label')].find(
+      (l) => l.textContent.trim() === text,
+    )
+    const el = header.closest('.fds-select-input, .fds-text-input').querySelector('.fds-text-input__field')
+    const c = getComputedStyle(el)
+    return { bg: c.backgroundColor, border: c.borderColor, shadow: c.boxShadow, outline: c.outline }
+  }, label)
+
+const resting = await fieldStyle('Configuration')
+await page.getByRole('combobox', { name: 'Sensor' }).click()
+await page.getByRole('menuitemradio', { name: 'Noise' }).click()
+await page.waitForTimeout(400)
+const clicked = await fieldStyle('Sensor')
+check(
+  'a clicked filter looks exactly like an untouched one',
+  clicked.bg === resting.bg &&
+    clicked.border === resting.border &&
+    clicked.shadow === 'none' &&
+    clicked.outline === resting.outline,
+  { clicked, resting },
+)
+await page.keyboard.press('Tab')
+await page.waitForTimeout(200)
+const tabbed = await page.evaluate(() => {
+  const el = document.activeElement?.closest('.fds-text-input__field')
+  return { nav: document.documentElement.dataset.nav, outline: el ? getComputedStyle(el).outline : null }
+})
+check(
+  'keyboard focus is still visible',
+  tabbed.nav === 'keyboard' && /solid 2px/.test(tabbed.outline ?? ''),
+  tabbed,
+)
+// Restore the sensor for anything downstream.
+await page.getByRole('combobox', { name: 'Sensor' }).click()
+await page.getByRole('menuitemradio', { name: 'Velocity' }).click()
+await page.waitForTimeout(300)
+
 console.log('console errors:', JSON.stringify(errors))
 await browser.close()

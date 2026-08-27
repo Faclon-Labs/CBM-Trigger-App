@@ -6,7 +6,9 @@ import { Button } from '@faclon-labs/design-sdk/Button'
 import { Checkbox } from '@faclon-labs/design-sdk/Checkbox'
 import { CBM_CONFIG, type CbmSensorKey } from '../../config/cbm'
 import type { DeviceInventoryRow } from '../../services/cbmParser'
+import { lockedChannelKeys } from '../../services/alertConfig'
 import type {
+  AlertChannel,
   BaseNotification,
   CbmAlertConfig,
   EscalationLevel,
@@ -50,12 +52,18 @@ interface InventoryTableProps {
   getAlertEntry: (devID: string, sensor: CbmSensorKey) => SensorAlertEntry
   onToggleEnabled: (devID: string, sensor: CbmSensorKey, enabled: boolean) => void
   /** Base notification (recipients + occurrence value); null removes it. */
-  onSetBase: (devID: string, sensor: CbmSensorKey, base: BaseNotification | null) => void
+  onSetBase: (
+    devID: string,
+    sensor: CbmSensorKey,
+    base: BaseNotification | null,
+    channels?: Record<string, AlertChannel>,
+  ) => void
   onSetEscalation: (
     devID: string,
     sensor: CbmSensorKey,
     level: number,
     escalation: EscalationLevel | null,
+    channels?: Record<string, AlertChannel>,
   ) => void
   onSetThresholdOverride: (
     devID: string,
@@ -123,6 +131,8 @@ export function InventoryTable({
       sensorLabel: sensorConfig.label,
       current: entry.base ?? null,
       bounds: boundsFor([entry], 'base'),
+      channels: entry.channels,
+      lockedKeys: lockedChannelKeys(entry, 'base'),
     })
   }
 
@@ -139,6 +149,8 @@ export function InventoryTable({
       // Padding entries edit like an unconfigured level.
       current: current && isConfiguredLevel(current) ? current : null,
       bounds: boundsFor([entry], level),
+      channels: entry.channels,
+      lockedKeys: lockedChannelKeys(entry, level),
     })
   }
 
@@ -296,6 +308,7 @@ export function InventoryTable({
                 <BaseCell
                   base={entry.base}
                   contacts={contacts}
+                  channels={entry.channels}
                   onOpen={() => openBase(row)}
                 />
                 {Array.from({ length: escalationColumns }, (_, level) => (
@@ -304,6 +317,7 @@ export function InventoryTable({
                     level={level}
                     escalation={entry.escalations[level]}
                     contacts={contacts}
+                    channels={entry.channels}
                     hasNext={level < escalationColumns - 1}
                     onOpen={() => openEscalation(row, level)}
                   />
@@ -318,8 +332,8 @@ export function InventoryTable({
         target={baseTarget}
         contacts={contacts}
         onClose={() => setBaseTarget(null)}
-        onSave={(base) => {
-          if (baseTarget) onSetBase(baseTarget.devID, filters.sensor, base)
+        onSave={(base, channels) => {
+          if (baseTarget) onSetBase(baseTarget.devID, filters.sensor, base, channels)
           setBaseTarget(null)
         }}
         onRemove={() => {
@@ -332,9 +346,15 @@ export function InventoryTable({
         target={popoverTarget}
         contacts={contacts}
         onClose={() => setPopoverTarget(null)}
-        onSave={(escalation) => {
+        onSave={(escalation, channels) => {
           if (popoverTarget) {
-            onSetEscalation(popoverTarget.devID, filters.sensor, popoverTarget.level, escalation)
+            onSetEscalation(
+              popoverTarget.devID,
+              filters.sensor,
+              popoverTarget.level,
+              escalation,
+              channels,
+            )
           }
           setPopoverTarget(null)
         }}

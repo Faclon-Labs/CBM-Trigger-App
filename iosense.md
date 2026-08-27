@@ -21,6 +21,7 @@ an `organisation` header; base URL and organisation come from `.env`
 | `getAllEventCategory` — ENMS categories resolved to `eventTags` | `GET /account/event` | `services/eventCategories.ts` |
 | `getLastDPsofDevicesAndSensorCalibrated` — last reading per device+sensor (trigger `scope`); chunked at 100 pairs | `POST /account/deviceData/getLastDPsofDevicesAndSensorProcessed` | `services/triggerSync.ts` |
 | Account contacts (recipient picker + trigger `selectedContacts`) | `GET /account/contact` | `services/contacts.ts` |
+| ↳ contacts carry `emails[]` AND `mobiles[]`; a contact with only a number is kept and keyed by `_id` (see delivery channel below) | | |
 | Contact groups (merged into contacts so group-only members resolve) | `POST /account/groupContact/fetch` | `services/contactGroups.ts` |
 
 ## Alert config persistence (configType `AISDK`, key `config.cbmAlerts`)
@@ -42,6 +43,39 @@ rest of the document is preserved.
 | Update (in place) | `PUT /account/notifexp` | Body is the FULL stored doc with edits applied; a lean body falls through to create-and-collide. `state` is ignored by PUT. |
 | Read / toggle | `GET /account/notifexp/{id}` | **Non-idempotent**: FLIPS `state` and echoes the full doc. `setTriggerState` re-flips when needed. A deleted id answers 200 + `success:false`. |
 | Delete | `DELETE /account/notifexp/{id}` | Already-deleted ids can answer 500 — verified with a GET before rethrowing. |
+
+### escalationMatrix character whitelist — LIFTED 2026-08-27
+
+The engine used to reject `escalationMatrix` title/message/description containing
+anything outside `[A-Za-z0-9 .,_-]` with a bare "Invalid data" (top-level fields
+were always exempt). The platform team lifted it, so the matrix now carries the
+same rich copy as the top-level fields: `mm/s`, em-dashes, `(Warning)` /
+`[devID]` in the title, and the `(devID/channel/severity)` marker.
+`SANITIZE_MATRIX_TEXT` in `services/triggers.ts` is the one-line rollback if it
+ever comes back.
+
+### Delivery channel (mail vs SMS) — there is NO channel field
+
+The payload has no `channel` / `medium` / `notificationType` anywhere. The engine
+delivers to **whatever address books it finds** on each `selectedContacts` entry,
+and the platform UI shows one tick per address present. Confirmed 2026-08-27: a
+trigger created by this app showed BOTH the phone number and the email
+pre-selected, because `toTriggerContact` used to forward `emails`, `mobiles`,
+`whatsapp` and `calls` verbatim.
+
+The app therefore expresses channel by **pruning those arrays** before sending
+(`toTriggerContact` in `services/triggers.ts`):
+
+| Chosen channel | `emails` | `mobiles` | `whatsapp` / `calls` |
+| --- | --- | --- | --- |
+| mail | kept | `[]` | `[]` |
+| sms | `[]` | kept | `[]` |
+| both | kept | kept | `[]` |
+
+`whatsapp`/`calls` are always emptied — they are not selectable in this app, so
+forwarding them would add channels nobody chose. The choice is stored per
+recipient on the ENTRY (`cbmAlerts.devices[devID][sensor].channels`), not per
+slot, so the base trigger and every `escalationMatrix` entry always agree.
 
 There is **no list endpoint**: every created id is stored in `config.cbmAlerts.triggers`
 (`devID → sensor → channel → severity → {id, hash, state}`) and persisted immediately

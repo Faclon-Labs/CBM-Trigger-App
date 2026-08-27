@@ -2,9 +2,11 @@ import { CBM_CONFIG, type CbmLevel, type CbmSensorKey } from '../../config/cbm'
 import type { DeviceInventoryRow } from '../../services/cbmParser'
 import {
   alertTypeFor,
+  channelFor,
   durationFor,
   isConfiguredBase,
   isConfiguredLevel,
+  type AlertChannel,
   type BaseNotification,
   type EscalationLevel,
   type SensorAlertEntry,
@@ -48,8 +50,15 @@ export interface GroupSlot<T> {
  * Comparison identity for one notification slot. Recipients are sorted and
  * lower-cased so equal recipient sets compare equal whatever their order,
  * and unconfigured/padding entries all collapse onto "none".
+ *
+ * Each recipient carries its channel: the same people notified by mail on one
+ * device and by SMS on another are NOT the same policy, and collapsing them
+ * into one group row would let a save silently rewrite the other's channel.
  */
-function slotSignature(value: BaseNotification | EscalationLevel | null | undefined): string {
+function slotSignature(
+  value: BaseNotification | EscalationLevel | null | undefined,
+  channels?: Record<string, AlertChannel>,
+): string {
   if (value == null) return 'none'
   const duration = (severity: CbmLevel) => {
     const d = durationFor(value, severity)
@@ -61,13 +70,19 @@ function slotSignature(value: BaseNotification | EscalationLevel | null | undefi
     warning: duration('warning'),
     critical: duration('critical'),
     alertType: [alertTypeFor(value as BaseNotification, 'warning'), alertTypeFor(value as BaseNotification, 'critical')],
-    recipients: [...value.recipients].map((r) => r.toLowerCase()).sort(),
+    recipients: [...value.recipients]
+      .map((r) => `${r.toLowerCase()}:${channelFor(r, channels)}`)
+      .sort(),
   })
 }
 
-function consensus<T>(values: (T | null)[]): GroupSlot<T> {
-  const first = slotSignature(values[0] as never)
-  const mixed = values.some((v) => slotSignature(v as never) !== first)
+function consensus<T>(
+  values: (T | null)[],
+  channels: (Record<string, AlertChannel> | undefined)[],
+): GroupSlot<T> {
+  const signature = (index: number) => slotSignature(values[index] as never, channels[index])
+  const first = signature(0)
+  const mixed = values.some((_, i) => signature(i) !== first)
   return { value: mixed ? null : (values[0] ?? null), mixed }
 }
 
@@ -105,12 +120,17 @@ export function computeDeviceGroups(
         : entries.every((e) => !e.enabled)
           ? false
           : null
+      const entryChannels = entries.map((e) => e.channels)
       const base = consensus(
         entries.map((e) => (isConfiguredBase(e.base) ? (e.base as BaseNotification) : null)),
+        entryChannels,
       )
       const depth = Math.max(0, ...entries.map((e) => e.escalations.length))
       const levels = Array.from({ length: depth }, (_, i) =>
-        consensus(entries.map((e) => levelAt(e, i))),
+        consensus(
+          entries.map((e) => levelAt(e, i)),
+          entryChannels,
+        ),
       )
       return { key, name, rows: members, entries, enabled, base, levels }
     })

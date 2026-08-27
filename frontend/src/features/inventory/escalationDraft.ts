@@ -4,6 +4,7 @@ import {
   DEFAULT_BASE_TIME_FORMAT,
   durationFor,
   occFromDuration,
+  type AlertChannel,
   type AlertType,
   type BaseNotification,
   type Duration,
@@ -47,10 +48,18 @@ export interface PolicyDraft {
   criticalAlertType: AlertType
   setCriticalAlertType: (t: AlertType) => void
   recipients: string[]
+  /**
+   * Delivery channel per recipient — POLICY-scoped, so this map is seeded
+   * from the whole entry (not just this slot) and written back to it whole.
+   * That is what keeps one person on one channel across base and levels.
+   */
+  channels: Record<string, AlertChannel>
+  setChannel: (key: string, channel: AlertChannel) => void
   search: string
   error: string | null
-  addRecipient: (email: string) => void
-  removeRecipient: (email: string) => void
+  /** `channel` seeds a first-time key; ignored once the key has a choice. */
+  addRecipient: (key: string, channel?: AlertChannel) => void
+  removeRecipient: (key: string) => void
   setSearch: (v: string) => void
   /** Validate and return the escalation level, or null (error state set). */
   submitLevel: () => EscalationLevel | null
@@ -58,7 +67,11 @@ export interface PolicyDraft {
   submitBase: () => BaseNotification | null
 }
 
-type PolicyDraftInitial = { bounds?: SeverityBounds } & (
+type PolicyDraftInitial = {
+  bounds?: SeverityBounds
+  /** The POLICY's channel map (entry.channels), not this slot's. */
+  channels?: Record<string, AlertChannel>
+} & (
   | { mode: 'level'; level: EscalationLevel | null }
   | { mode: 'base'; base: BaseNotification | null }
 )
@@ -133,6 +146,7 @@ export function usePolicyDraft(initial: PolicyDraftInitial): PolicyDraft {
   const [warning, setWarning] = useState<FieldState>(start.warning)
   const [critical, setCritical] = useState<FieldState>(start.critical)
   const [recipients, setRecipients] = useState<string[]>(start.recipients)
+  const [channels, setChannels] = useState<Record<string, AlertChannel>>(initial.channels ?? {})
   const [alertType, setAlertType] = useState<AlertType>(start.alertType)
   const [criticalAlertType, setCriticalAlertType] = useState<AlertType>(start.criticalAlertType)
   const [search, setSearch] = useState('')
@@ -202,10 +216,17 @@ export function usePolicyDraft(initial: PolicyDraftInitial): PolicyDraft {
     criticalAlertType,
     setCriticalAlertType,
     recipients,
+    channels,
+    setChannel: (key, channel) => setChannels((c) => ({ ...c, [key]: channel })),
     search,
     error,
-    addRecipient: (email) => setRecipients((r) => (r.includes(email) ? r : [...r, email])),
-    removeRecipient: (email) => setRecipients((r) => r.filter((e) => e !== email)),
+    addRecipient: (key, channel) => {
+      setRecipients((r) => (r.includes(key) ? r : [...r, key]))
+      // Only seeds an unset key: re-checking someone keeps the channel they
+      // already had, and a key already owned by another slot is untouched.
+      setChannels((c) => (c[key] ? c : { ...c, [key]: channel ?? 'email' }))
+    },
+    removeRecipient: (key) => setRecipients((r) => r.filter((e) => e !== key)),
     setSearch,
     submitLevel: () => {
       const conditions = submitConditions()

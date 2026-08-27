@@ -30,8 +30,12 @@ export const DEVICE_PROPERTIES = [
   { propertyName: 'Temperature', propertyValue: 'Warning:70,Critical:80' },
 ]
 
+/* One "Filter 1" entry = one area (names may contain commas), so a
+   multi-area asset repeats the key. */
 export const ASSET_PROPERTIES = [
-  { propertyName: 'Filter 1', propertyValue: 'Boiler, Press Shop, CCPH' },
+  { propertyName: 'Filter 1', propertyValue: 'Boiler' },
+  { propertyName: 'Filter 1', propertyValue: 'Press Shop' },
+  { propertyName: 'Filter 1', propertyValue: 'CCPH' },
 ]
 
 export const makeDevice = (devID, devName, properties = DEVICE_PROPERTIES) =>
@@ -70,10 +74,22 @@ export const CHILDREN = [
   device('FLVM_A1813', 'CCPH Press Motor NDE'),
 ]
 
+const mobile = (number) => [{ _id: `m-${number}`, number, e164Number: number }]
+
+/**
+ * Channel coverage: c1 is mail-only (no number → no SMS icon), c2 has both,
+ * c4 is SMS-only (no email → keys by contact id, SMS pre-selected).
+ */
 export const CONTACTS = [
   { _id: 'c1', name: { first: 'Devi lal', last: 'gadri' }, emails: ['devi@iosense.io'] },
-  { _id: 'c2', name: { first: 'Vijay', last: 'Chintala' }, emails: ['vijay@iosense.io'] },
+  {
+    _id: 'c2',
+    name: { first: 'Vijay', last: 'Chintala' },
+    emails: ['vijay@iosense.io'],
+    mobiles: mobile('+919876500002'),
+  },
   { _id: 'c3', name: { first: 'Rahul', last: 'Sharma' }, emails: ['rahul@iosense.io'] },
+  { _id: 'c4', name: { first: 'Sandeep', last: 'Rao' }, mobiles: mobile('+919876500004') },
 ]
 
 /** Default contact groups; c9 exists ONLY in a group (merge-resolution). */
@@ -170,15 +186,6 @@ export async function stubPlatform(
   }
   /** Live trigger titles by id (duplicate-title simulation). */
   const { liveTitles, liveStates, liveDocs } = engine
-  // escalationMatrix title/message/description whitelist (probe-proven
-  // 2026-08-18): anything else → "Invalid data", like live.
-  const MATRIX_TEXT_RE = /^[A-Za-z0-9 .,_-]*$/
-  const matrixTextInvalid = (body) =>
-    (body?.escalationMatrix ?? []).some((e) =>
-      [e?.title, e?.message, e?.description].some(
-        (t) => typeof t === 'string' && !MATRIX_TEXT_RE.test(t),
-      ),
-    )
   // Server-populated fields a stored doc carries (a PUT body missing them
   // falls through to create-and-collide, like live).
   const serverFields = (id, body) => ({
@@ -324,11 +331,6 @@ export async function stubPlatform(
         finish({ success: false, errors: ['An trigger already exists with this title.'] })
         return
       }
-      if (matrixTextInvalid(body)) {
-        onTriggerWrite?.({ method, id, rejected: true, body })
-        finish({ success: false, errors: ['Invalid data'] })
-        return
-      }
       const stored = { ...liveDocs.get(id), ...body, _id: id, state: liveStates.get(id) ?? 'on' }
       liveDocs.set(id, stored)
       liveTitles.set(id, stored.title)
@@ -337,10 +339,9 @@ export async function stubPlatform(
       return
     }
     const body = r.request().postDataJSON()
-    // Mirror the live create validator's strictness (probe-proven): extra
-    // fields (`state`/`escalationType`) and matrix strings outside the
-    // whitelist are rejected as "Invalid data".
-    if ('state' in (body ?? {}) || 'escalationType' in (body ?? {}) || matrixTextInvalid(body)) {
+    // Mirror the live create validator's strictness (probe-proven): the
+    // extra fields `state`/`escalationType` are rejected as "Invalid data".
+    if ('state' in (body ?? {}) || 'escalationType' in (body ?? {})) {
       onTriggerWrite?.({ method, rejected: true, body })
       finish({ success: false, errors: ['Invalid data'] })
       return

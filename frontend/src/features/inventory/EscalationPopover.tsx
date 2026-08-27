@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { Button } from '@faclon-labs/design-sdk/Button'
 import { IconButton } from '@faclon-labs/design-sdk/IconButton'
-import type { EscalationLevel } from '../../services/alertConfig'
+import type { AlertChannel, EscalationLevel } from '../../services/alertConfig'
 import type { Contact } from '../../services/contacts'
 import { EscalationEditor } from './EscalationEditor'
 import { usePolicyDraft } from './escalationDraft'
@@ -18,12 +18,16 @@ export interface EscalationPopoverTarget {
   current: EscalationLevel | null
   /** Duration windows (shared + per severity) set by the neighbours. */
   bounds?: SeverityBounds
+  /** The POLICY's channel map — shared with the base and every level. */
+  channels?: Record<string, AlertChannel>
+  /** Keys whose channel an earlier slot owns (locked here). */
+  lockedKeys?: Set<string>
 }
 
 interface EscalationPopoverProps {
   target: EscalationPopoverTarget | null
   contacts: Contact[]
-  onSave: (escalation: EscalationLevel) => void
+  onSave: (escalation: EscalationLevel, channels: Record<string, AlertChannel>) => void
   onRemove: () => void
   onClose: () => void
 }
@@ -55,6 +59,7 @@ function EscalationPopoverPanel({
     mode: 'level',
     level: target.current,
     bounds: target.bounds,
+    channels: target.channels,
   })
   const panelRef = useRef<HTMLDivElement>(null)
 
@@ -75,7 +80,7 @@ function EscalationPopoverPanel({
 
   const save = () => {
     const escalation = draft.submitLevel()
-    if (escalation) onSave(escalation)
+    if (escalation) onSave(escalation, draft.channels)
   }
 
   return createPortal(
@@ -101,7 +106,7 @@ function EscalationPopoverPanel({
         />
       </div>
 
-      <EscalationEditor draft={draft} contacts={contacts} />
+      <EscalationEditor draft={draft} contacts={contacts} lockedKeys={target.lockedKeys} />
 
       <div className="escalation-popover-footer">
         {target.current ? (

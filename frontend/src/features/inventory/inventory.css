@@ -81,12 +81,37 @@
   --shadow-2: 0 6px 18px rgba(0, 0, 0, 0.5);
 }
 
-/* The theme swap is a circular reveal from the toggle; the snapshots must
-   not cross-fade or the two themes blend into mud mid-animation. */
+/* The theme swap is a circular reveal from the toggle.
+   - No cross-fade: the two themes would blend into mud mid-animation.
+   - The OLD snapshot stays put and fully opaque underneath, the NEW one is
+     clipped on top; without the explicit z-order the browser could raise the
+     new (clipped) layer above and leave the uncovered corner unpainted —
+     that was the white wedge at the far corner from the button.
+   - Both snapshots are pinned to the viewport box so neither can be sized
+     smaller than the area they have to cover. */
+::view-transition-group(root) {
+  animation: none;
+}
+
+::view-transition-image-pair(root) {
+  isolation: auto;
+}
+
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation: none;
   mix-blend-mode: normal;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+
+::view-transition-old(root) {
+  z-index: 0;
+}
+
+::view-transition-new(root) {
+  z-index: 1;
 }
 
 /* ── Page shell ─────────────────────────────────────────────────────── */
@@ -356,14 +381,15 @@
    Three classes deep so the SDK's own size/radius rules don't win. */
 .filter-toolbar .filter-clear-chip .fds-btn {
   border-radius: var(--r-chip);
-  padding: 0 14px;
-  min-height: 26px;
-  height: 26px;
+  padding: 0 12px;
+  /* Same 22px box as the filter chips it sits beside. */
+  min-height: 22px;
+  height: 22px;
 }
 
 .filter-toolbar .filter-clear-chip .fds-btn__label {
   font-size: 12px;
-  line-height: 26px;
+  line-height: 22px;
 }
 
 .filter-active-chips {
@@ -410,16 +436,27 @@
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
 }
 
-/* Open/focused filter: a soft accent border only. The SDK's own focus ring
-   (3px halo + brand border) made the field look thicker and inset ("extra
-   padding") every time a menu opened — the chevron and the menu already
-   signal the state. The selectors below mirror the SDK's own, prefixed with
+/* Filter fields keep their RESTING look while open or focused: no brand
+   border, no grey fill, no focus halo. The SDK paints all three on
+   :focus-within, which left a clicked filter looking stuck in a pressed
+   state long after its menu closed — the chevron and the menu already say
+   what is happening. The selectors mirror the SDK's own, prefixed with
    .filter-toolbar, so they out-specify them instead of losing silently. */
 .filter-toolbar .fds-select-input--open .fds-text-input:not(.fds-text-input--readonly) .fds-text-input__field,
 .filter-toolbar .fds-text-input:not(.fds-text-input--disabled):not(.fds-text-input--error) .fds-text-input__field:focus-within,
 .filter-toolbar .fds-text-input:not(.fds-text-input--disabled):not(.fds-text-input--readonly) .fds-text-input__field:focus-within {
-  border-color: color-mix(in srgb, var(--tone-accent) 45%, transparent);
+  background: var(--surface-default);
+  border-color: var(--border-gray-muted);
   box-shadow: none;
+}
+
+/* Keyboard users still need to see where they are. Gated on the tabbing
+   flag rather than :focus-visible — the SDK focuses a real <input> inside
+   the trigger, and Chrome calls every focused input focus-visible, so
+   :focus-visible would light up on a plain mouse click too. */
+html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
+  outline: 2px solid var(--tone-accent);
+  outline-offset: 1px;
 }
 
 /* Dropdown menus: rounded, soft shadow, roomy items, blue selection.
@@ -458,11 +495,6 @@
   color: var(--text-default-primary, #27272a);
 }
 
-.fds-dropdown-menu .fds-action-list-item:hover,
-.fds-select-input__popover .fds-action-list-item:hover {
-  background: var(--tint-neutral);
-}
-
 .fds-dropdown-menu .fds-action-list-item--selected,
 .fds-select-input__popover .fds-action-list-item--selected,
 .fds-dropdown-menu .fds-action-list-item[aria-checked='true'],
@@ -497,34 +529,18 @@
   transition: background var(--motion-fast), border-color var(--motion-fast);
 }
 
-.fds-select-input__popover .fds-action-list-item:hover .fds-action-list-item__checkbox-box,
-.fds-dropdown-menu .fds-action-list-item:hover .fds-action-list-item__checkbox-box {
-  border-color: var(--tone-accent);
-}
-
 .fds-select-input__popover .fds-action-list-item--selected .fds-action-list-item__checkbox-box,
 .fds-dropdown-menu .fds-action-list-item--selected .fds-action-list-item__checkbox-box,
 .fds-select-input__popover .fds-action-list-item[aria-checked='true'] .fds-action-list-item__checkbox-box,
 .fds-dropdown-menu .fds-action-list-item[aria-checked='true'] .fds-action-list-item__checkbox-box {
   background: var(--tone-accent);
   border-color: var(--tone-accent);
+  color: #fff;
 }
 
-/* The SDK ships an empty box — draw the tick ourselves. */
-.fds-select-input__popover .fds-action-list-item[aria-checked='true'] .fds-action-list-item__checkbox-box::after,
-.fds-dropdown-menu .fds-action-list-item[aria-checked='true'] .fds-action-list-item__checkbox-box::after,
-.fds-select-input__popover .fds-action-list-item--selected .fds-action-list-item__checkbox-box::after,
-.fds-dropdown-menu .fds-action-list-item--selected .fds-action-list-item__checkbox-box::after {
-  content: '';
-  position: absolute;
-  left: 4.5px;
-  top: 1px;
-  width: 4px;
-  height: 8px;
-  border: solid #fff;
-  border-width: 0 2px 2px 0;
-  transform: rotate(45deg);
-}
+/* The SDK draws its own SVG tick inside the box — it only needs a colour
+   that reads on the accent fill. (A hand-drawn ::after tick used to sit on
+   top of it, which is why the mark looked doubled.) */
 
 /* Keyboard hint inside the search field ("/" focuses it). */
 .filter-search {
@@ -577,6 +593,16 @@
   z-index: 100;
   max-height: 320px;
   overflow-y: auto;
+}
+
+/* The menu box hugs its items — drop the design-sdk list's vertical inset
+   and its outline; the drop shadow alone lifts it off the table. */
+.header-filter-menu .fds-dropdown-menu__list {
+  padding: 0;
+}
+
+.header-filter-menu .fds-dropdown-menu__wrapper {
+  border: none;
 }
 
 /* Visible keyboard focus on the custom interactive elements —
@@ -754,7 +780,9 @@
 
 .drawer-chain-level {
   display: flex;
-  align-items: baseline;
+  /* center, not baseline: the recipient list now carries inline channel
+     icons, which baseline alignment would hang below the text. */
+  align-items: center;
   gap: var(--spacing-8, 8px);
   font-size: 13px;
 }
@@ -1184,39 +1212,17 @@
   gap: var(--spacing-8, 8px);
 }
 
-/* Which slot the bulk apply writes: chip switch, wraps on narrow modals. */
-.bulk-slot-picker .fds-switch-btn-group {
-  display: inline-flex;
-  flex-wrap: wrap;
-  max-width: 100%;
-  padding: 3px;
-  gap: 2px;
-  border-radius: var(--r-chip);
-  background: var(--tint-neutral);
-  border: 1px solid var(--border-gray-subtle, #ececef);
+/* Which slot the bulk apply writes: a single select, so the four slot names
+   no longer set the modal's minimum width. */
+.bulk-slot-picker {
+  max-width: 240px;
 }
 
-.bulk-slot-picker .fds-switch-btn {
-  border: none;
-  border-radius: var(--r-chip);
-  padding: 5px 14px;
-  min-width: 0;
-  height: auto;
-  background: transparent;
-  color: var(--text-default-secondary, #5f5f66);
-  transition: var(--motion-fast);
-}
-
-.bulk-slot-picker .fds-switch-btn__label {
-  font-size: 13px;
-  font-weight: 600;
-  color: inherit;
-}
-
-.bulk-slot-picker .fds-switch-btn-group .fds-switch-btn--active[aria-pressed='true'] {
-  background: var(--surface-default, #fff);
-  color: var(--tone-accent);
-  box-shadow: var(--shadow-1);
+/* Freed from the four-across chip strip, the modal narrows to the width the
+   duration row and contact list actually need. */
+.fds-modal--medium:has(.bulk-escalation) {
+  width: 520px;
+  max-width: calc(100vw - 32px);
 }
 
 .bulk-escalation .escalation-form {
@@ -1296,6 +1302,9 @@
   color: var(--text-default-secondary, #5f5f66);
   cursor: pointer;
   white-space: nowrap;
+  /* The form is a column flex: without this the label stretches edge to edge
+     and the dead space beside the text toggles the switch. Hug the content. */
+  align-self: flex-start;
 }
 
 /* Shared caption above the two split fields (they only name a severity). */
@@ -1470,6 +1479,91 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  /* Takes the slack so the channel picker sits hard against the right edge. */
+  flex: 1;
+}
+
+/* Mail / SMS per recipient. Sized to the 26px avatar so a selected row is no
+   taller than an unselected one — the list is only 220px (150px in the bulk
+   modal) and a growing row would cost a visible contact. */
+.channel-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  margin-left: var(--spacing-8, 8px);
+}
+
+/* Drawer chain: name + its channel glyph(s), inline. The chain row aligns on
+   `baseline`, which would drop inline SVGs below the text — align these on
+   center instead. */
+.drawer-recipient {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-default-secondary, #5f5f66);
+}
+
+.drawer-recipient + .drawer-recipient {
+  margin-left: 4px;
+}
+
+.drawer-recipient svg {
+  color: var(--tone-accent);
+  flex-shrink: 0;
+}
+
+.drawer-recipient-sep {
+  margin-right: 2px;
+}
+
+.channel-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-default-tertiary, #a1a1aa);
+  cursor: pointer;
+  transition: var(--motion-fast, all 120ms ease);
+}
+
+.channel-btn:hover {
+  color: var(--tone-accent);
+  background: color-mix(in srgb, var(--tone-accent) 8%, transparent);
+}
+
+.channel-btn.is-on {
+  color: var(--tone-accent);
+  background: var(--surface-default, #fff);
+  border-color: color-mix(in srgb, var(--tone-accent) 35%, transparent);
+  box-shadow: var(--shadow-1);
+}
+
+.channel-btn:focus-visible {
+  outline: 2px solid var(--border-accent-blue, #2563eb);
+  outline-offset: 1px;
+}
+
+/* Inherited from an earlier slot: shown so the user knows WHICH channel is
+   in force, but not editable here. */
+.channel-picker.is-locked .channel-btn {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.channel-picker.is-locked .channel-btn:hover {
+  color: var(--text-default-tertiary, #a1a1aa);
+  background: transparent;
+}
+
+.channel-picker.is-locked .channel-btn.is-on:hover {
+  color: var(--tone-accent);
+  background: var(--surface-default, #fff);
 }
 
 .recipient-row-name {

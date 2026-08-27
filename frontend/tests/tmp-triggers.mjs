@@ -140,20 +140,26 @@ const browser = await chromium.launch()
       JSON.stringify(matrix[0].condition) === JSON.stringify({ occValue: 270, timeFormat: 'minute', time: 45 }),
     matrix,
   )
+  // Whitelist lifted 2026-08-27: the matrix carries the SAME rich copy as
+  // the top-level fields — parens/brackets in the title, a real "mm/s", and
+  // em-dashes. These assertions are the regression trap for a silent
+  // re-sanitize (e.g. SANITIZE_MATRIX_TEXT flipped back by accident).
   check(
-    'matrix title sanitized to the whitelist, ends 1st Escalation',
-    matrix?.[0]?.title === 'Velocity Warning FLVM_A1810 1st Escalation',
+    'matrix title keeps the full trigger title, ends 1st Escalation',
+    matrix?.[0]?.title === 'Velocity (Warning) [FLVM_A1810] 1st Escalation',
     matrix?.[0]?.title,
   )
   check(
-    'matrix message sanitized (mm-s, no em-dash)',
-    matrix?.[0]?.message === 'Velocity still above the warning limit of 4.5 mm-s for more than 45 minutes',
+    'matrix message keeps the real unit and em-dash',
+    matrix?.[0]?.message ===
+      'Velocity still above the warning limit of 4.5 mm/s — for more than 45 minutes',
     matrix?.[0]?.message,
   )
   check(
-    'matrix strings pass the engine whitelist',
-    (matrix ?? []).every((e) => [e.title, e.message, e.description].every((t) => /^[A-Za-z0-9 .,_-]*$/.test(t))),
-    matrix?.[0],
+    'matrix description keeps the parenthesised slot marker',
+    matrix?.[0]?.description?.includes('(FLVM_A1810/D35/warning)') === true &&
+      matrix?.[0]?.description?.includes('—') === true,
+    matrix?.[0]?.description,
   )
   check('matrix contacts resolved (Vijay)', matrix?.[0]?.selectedContacts?.[0]?._id === 'c2', matrix?.[0]?.selectedContacts)
   check('activeEscalation true with matrix', editPuts[0]?.body.activeEscalation === true)

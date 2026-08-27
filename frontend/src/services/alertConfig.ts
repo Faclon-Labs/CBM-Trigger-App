@@ -75,12 +75,22 @@ export interface ThresholdOverride {
   critical?: number
 }
 
+/** How one recipient is notified. Absent from the map = legacy, see channelFor. */
+export type AlertChannel = 'email' | 'sms' | 'both'
+
 export interface SensorAlertEntry {
   /** enabled → alerts fire on breach; disabled → engine triggers deleted. */
   enabled: boolean
   /** Base Limit column; without recipients here no trigger is created. */
   base?: BaseNotification
   escalations: EscalationLevel[]
+  /**
+   * Delivery channel per recipient key, owned by the POLICY rather than by
+   * each slot: the base and every escalation level read this one map, so a
+   * recipient cannot end up on mail in the base and SMS in level 2. Set where
+   * the recipient first appears (see channelOwnerSlot); locked elsewhere.
+   */
+  channels?: Record<string, AlertChannel>
   /**
    * Manual limits entered in-app; effective limit = override ?? device
    * metadata. Displayed with a dashed box to mark the manual source.
@@ -148,6 +158,70 @@ export function isConfiguredLevel(level: EscalationLevel): boolean {
 /** Base notification that actually notifies someone → a trigger can exist. */
 export function isConfiguredBase(base: BaseNotification | undefined): boolean {
   return base != null && base.recipients.length > 0 && base.time > 0
+}
+
+/**
+ * The channel one recipient is notified on for this policy.
+ *
+ * A recipient with nothing recorded predates the channel picker, and the
+ * engine has been delivering to every address it was handed — so legacy reads
+ * as 'both' rather than silently dropping a channel from a live policy.
+ *
+ * The result is then clamped to what the contact can actually receive: asking
+ * for SMS on a contact with no number would configure a leg that never
+ * arrives. `reach` is what the contact HAS, not what was asked for.
+ */
+export function channelFor(
+  key: string,
+  channels: Record<string, AlertChannel> | undefined,
+  reach?: { email: string | null; mobile: string | null },
+): AlertChannel {
+  const stored = channels?.[key] ?? 'both'
+  if (!reach) return stored
+  const email = reach.email != null && stored !== 'sms'
+  const sms = reach.mobile != null && stored !== 'email'
+  if (email && sms) return 'both'
+  if (sms) return 'sms'
+  if (email) return 'email'
+  // Neither survives the clamp (e.g. 'sms' asked of a contact with no
+  // number): fall back to whatever the contact can actually be reached on.
+  return reach.mobile != null ? 'sms' : 'email'
+}
+
+/**
+ * The slot that OWNS a recipient's channel — the earliest one listing them,
+ * base first. Only that slot's picker is editable; every later slot shows the
+ * choice locked, which is what keeps one person on one channel per policy.
+ */
+export function channelOwnerSlot(
+  entry: SensorAlertEntry | undefined,
+  key: string,
+): 'base' | number | null {
+  if (entry?.base?.recipients.includes(key)) return 'base'
+  const index = (entry?.escalations ?? []).findIndex((e) => e.recipients.includes(key))
+  return index === -1 ? null : index
+}
+
+/**
+ * Recipients whose channel the slot being edited does NOT own — the picker
+ * shows these read-only. A recipient the slot is about to add for the first
+ * time is absent from the entry, so it is not locked and this slot becomes
+ * its owner on save.
+ */
+export function lockedChannelKeys(
+  entry: SensorAlertEntry | undefined,
+  slot: 'base' | number,
+): Set<string> {
+  const keys = new Set([
+    ...(entry?.base?.recipients ?? []),
+    ...(entry?.escalations ?? []).flatMap((e) => e.recipients),
+  ])
+  const locked = new Set<string>()
+  for (const key of keys) {
+    const owner = channelOwnerSlot(entry, key)
+    if (owner != null && owner !== slot) locked.add(key)
+  }
+  return locked
 }
 
 /**
@@ -271,6 +345,25 @@ function cleanRecipients(raw: unknown): string[] {
   return (Array.isArray(raw) ? raw : []).filter(
     (r): r is string => typeof r === 'string' && r.length > 0,
   )
+}
+
+/**
+ * Channel map, pruned to the recipients the entry still references — a
+ * recipient removed from every slot should not leave a channel behind.
+ */
+function cleanChannels(
+  raw: unknown,
+  base: BaseNotification | undefined,
+  escalations: EscalationLevel[],
+): Record<string, AlertChannel> | undefined {
+  if (raw == null || typeof raw !== 'object') return undefined
+  const inUse = new Set([...(base?.recipients ?? []), ...escalations.flatMap((e) => e.recipients)])
+  const clean: Record<string, AlertChannel> = {}
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!inUse.has(key)) continue
+    if (value === 'email' || value === 'sms' || value === 'both') clean[key] = value
+  }
+  return Object.keys(clean).length > 0 ? clean : undefined
 }
 
 /** One stored duration → clean {time, timeFormat, derived occValue}. */
@@ -452,10 +545,16 @@ function sanitizeAlertConfig(stored: unknown): CbmAlertConfig | null {
         typeof (rawModified as { at?: unknown }).at === 'string'
           ? { at: (rawModified as { at: string }).at }
           : undefined
+      const channels = cleanChannels(
+        (entry as { channels?: unknown }).channels,
+        base,
+        escalations,
+      )
       cleanSensors[sensor as CbmSensorKey] = {
         enabled: Boolean((entry as { enabled?: unknown }).enabled),
         escalations,
         ...(base ? { base } : {}),
+        ...(channels ? { channels } : {}),
         ...(thresholdOverride ? { thresholdOverride } : {}),
         ...(modifiedAt ? { lastModified: modifiedAt } : {}),
       }

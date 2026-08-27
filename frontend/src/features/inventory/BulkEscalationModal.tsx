@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { Modal, ModalHeader, ModalBody } from '@faclon-labs/design-sdk/Modal'
 import { Button } from '@faclon-labs/design-sdk/Button'
-import { SwitchButtonGroup, SwitchButtonBase } from '@faclon-labs/design-sdk/SwitchButton'
-import type { BaseNotification, EscalationLevel } from '../../services/alertConfig'
+import { SelectInput } from '@faclon-labs/design-sdk/SelectInput'
+import { ActionListItem } from '@faclon-labs/design-sdk/ActionListItem'
+import type { AlertChannel, BaseNotification, EscalationLevel } from '../../services/alertConfig'
 import type { Contact } from '../../services/contacts'
 import { EscalationEditor } from './EscalationEditor'
 import { usePolicyDraft } from './escalationDraft'
@@ -25,7 +26,11 @@ interface BulkEscalationModalProps {
   contacts: Contact[]
   /** Ordering window for a slot across ALL selected devices. */
   boundsForSlot: (slot: ApplySlot) => SeverityBounds
-  onApply: (target: ApplySlot, value: BaseNotification | EscalationLevel) => void
+  onApply: (
+    target: ApplySlot,
+    value: BaseNotification | EscalationLevel,
+    channels: Record<string, AlertChannel>,
+  ) => void
   onClose: () => void
 }
 
@@ -66,17 +71,20 @@ function BulkEscalationModalInner({
       <ModalBody>
         <div className="bulk-escalation">
           <div className="bulk-slot-picker" data-testid="bulk-slot-picker">
-            <SwitchButtonGroup>
+            <SelectInput
+              label="Notification"
+              value={SLOT_OPTIONS.find((o) => o.slot === slot)?.label ?? 'Base'}
+            >
               {SLOT_OPTIONS.map(({ slot: value, label }) => (
-                <SwitchButtonBase
+                <ActionListItem
                   key={String(value)}
-                  type="Text"
-                  label={label}
-                  isActive={slot === value}
+                  selectionType="Single"
+                  title={label}
+                  isSelected={slot === value}
                   onClick={() => setSlot(value)}
                 />
               ))}
-            </SwitchButtonGroup>
+            </SelectInput>
           </div>
           <SlotDraft
             key={String(slot)}
@@ -102,7 +110,11 @@ function SlotDraft({
   slot: ApplySlot
   contacts: Contact[]
   bounds: SeverityBounds
-  onApply: (target: ApplySlot, value: BaseNotification | EscalationLevel) => void
+  onApply: (
+    target: ApplySlot,
+    value: BaseNotification | EscalationLevel,
+    channels: Record<string, AlertChannel>,
+  ) => void
   onCancel: () => void
 }) {
   const draft = usePolicyDraft(
@@ -122,7 +134,7 @@ function SlotDraft({
           label="Apply"
           onClick={() => {
             const value = slot === 'base' ? draft.submitBase() : draft.submitLevel()
-            if (value) onApply(slot, value)
+            if (value) onApply(slot, value, draft.channels)
           }}
         />
       </div>

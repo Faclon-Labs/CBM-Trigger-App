@@ -56,7 +56,11 @@ export function parseThresholdValue(value: unknown): ThresholdPair {
   return pair
 }
 
-/** Asset type from device-name keywords per config rules. */
+/**
+ * Asset type from device-name keywords per config rules. Everything on this
+ * plant is mechanical except the motors, so an unmatched name falls back to
+ * Mechanical rather than landing in an "Unknown" bucket.
+ */
 export function deriveAssetType(
   devName: string,
   config: CbmConfig = CBM_CONFIG,
@@ -67,7 +71,7 @@ export function deriveAssetType(
       return rule.type
     }
   }
-  return null
+  return 'Mechanical'
 }
 
 export function parseDevice(

@@ -41,7 +41,20 @@ check('save fired', saves.length >= 1, `saves=${saves.length}`)
 await bar.getByRole('button', { name: 'Apply Escalation' }).click()
 const modal = page.locator('.bulk-escalation')
 await modal.waitFor()
-check('slot picker offers Base/1st/2nd/3rd', (await modal.getByTestId('bulk-slot-picker').textContent())?.includes('Base') === true)
+// The picker is a select: Base is the default value, and opening it lists all
+// four slots (the menu portals out of the modal, so query page-level).
+const slotPicker = modal.getByRole('combobox', { name: 'Notification' })
+check('slot picker defaults to Base', (await slotPicker.inputValue()) === 'Base')
+await slotPicker.click()
+const slotOptions = await page.getByRole('menuitemradio').allTextContents()
+check(
+  'slot picker offers Base/1st/2nd/3rd',
+  ['Base', '1st Escalation', '2nd Escalation', '3rd Escalation'].every((l) =>
+    slotOptions.some((o) => o.includes(l)),
+  ),
+  slotOptions.join('|'),
+)
+await page.keyboard.press('Escape')
 await modal.getByText('Devi lal gadri').click()
 await modal.getByRole('button', { name: 'Apply', exact: true }).click()
 await page.waitForTimeout(400)
@@ -51,7 +64,9 @@ check('base slot applied to selected rows', baseCell?.includes('30min') === true
 // Now the 1st Escalation slot — the base must stay untouched.
 await bar.getByRole('button', { name: 'Apply Escalation' }).click()
 await modal.waitFor()
-await modal.getByRole('button', { name: '1st Escalation' }).click()
+await modal.getByRole('combobox', { name: 'Notification' }).click()
+// The SelectInput menu portals out of the modal — look it up page-level.
+await page.getByRole('menuitemradio', { name: '1st Escalation' }).click()
 await modal.locator('.buffer-row input').fill('45')
 await modal.getByText('Vijay Chintala').click()
 await modal.getByRole('button', { name: 'Apply', exact: true }).click()

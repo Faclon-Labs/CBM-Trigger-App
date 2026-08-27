@@ -1,4 +1,5 @@
 import { api } from './iosense/api'
+import { recipientKey, toContact } from './contacts'
 import type { Contact, PlatformContact } from './contacts'
 
 /**
@@ -19,18 +20,6 @@ export interface ContactGroup {
 interface GroupContactResponse {
   success: boolean
   data?: { _id: string; title?: string; contacts?: PlatformContact[] }[]
-}
-
-function toContact(raw: PlatformContact): Contact | null {
-  const email = raw.emails?.[0] ?? ''
-  if (!email) return null
-  return {
-    id: raw._id,
-    name:
-      [raw.name?.first, raw.name?.last].filter(Boolean).join(' ').trim() || email,
-    email,
-    raw,
-  }
 }
 
 let cache: ContactGroup[] | null = null
@@ -66,13 +55,13 @@ export function fetchContactGroups(): Promise<ContactGroup[]> {
   return inFlight
 }
 
-/** Contacts + group members, deduped by email (payload resolution source). */
+/** Contacts + group members, deduped by recipient key (resolution source). */
 export function mergeContacts(contacts: Contact[], groups: ContactGroup[]): Contact[] {
-  const seen = new Set(contacts.map((c) => c.email.toLowerCase()))
+  const seen = new Set(contacts.map(recipientKey))
   const merged = [...contacts]
   for (const group of groups) {
     for (const member of group.members) {
-      const key = member.email.toLowerCase()
+      const key = recipientKey(member)
       if (!seen.has(key)) {
         seen.add(key)
         merged.push(member)

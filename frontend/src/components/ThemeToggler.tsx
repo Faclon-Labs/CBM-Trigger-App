@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import { Moon, Sun } from 'lucide-react'
-import { Tooltip } from '@faclon-labs/design-sdk/Tooltip'
 import { applyTheme, getStoredTheme, storeTheme, type Theme } from '../theme'
 
 type DocumentWithVT = Document & {
@@ -50,7 +49,8 @@ export function ThemeToggler() {
           clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`],
         },
         {
-          duration: 480,
+          // Slow-mo hook for the theme test — production always uses 480ms.
+          duration: (window as { __vtSlow?: boolean }).__vtSlow ? 3000 : 480,
           easing: 'ease-in-out',
           pseudoElement: '::view-transition-new(root)',
         },
@@ -58,22 +58,20 @@ export function ThemeToggler() {
     })
   }
 
+  // No tooltip on purpose: the icon speaks for itself and a hover bubble in
+  // the nav is noise. Screen readers still get the label.
   const label = `Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`
   return (
-    <Tooltip bodyText={label} placement="Bottom">
-      <button
-        ref={buttonRef}
-        type="button"
-        className="theme-btn"
-        aria-label={label}
-        data-testid="theme-toggle"
-        // Mouse clicks must not focus the button — the tooltip opens on focus
-        // and would hang under the nav after every flip.
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={toggle}
-      >
-        {theme === 'dark' ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
-      </button>
-    </Tooltip>
+    <button
+      ref={buttonRef}
+      type="button"
+      className="theme-btn"
+      aria-label={label}
+      title=""
+      data-testid="theme-toggle"
+      onClick={toggle}
+    >
+      {theme === 'dark' ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
+    </button>
   )
 }

@@ -140,7 +140,7 @@ export const CBM_CONFIG: CbmConfig = {
   },
   assetTypeRules: [
     { type: 'Electrical', keywords: ['motor'] },
-    { type: 'Mechanical', keywords: ['fan', 'pump', 'voith'] },
+    { type: 'Mechanical', keywords: ['fan', 'pump', 'voith', 'gearbox'] },
   ],
   severity: {
     warning: { code: 'Warning', label: 'Warning', badgeColor: 'Notice' },

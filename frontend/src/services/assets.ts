@@ -86,9 +86,12 @@ export async function fetchChildrenDevicesForAssets(
 
 /**
  * Extract area value(s) from an asset's metadata under the configured key
- * ("Filter 1"). Tolerant to placement (properties[] or params) and shape
- * (single value or comma-separated list). Works on the list-response object
- * directly — properties are inlined there.
+ * ("Filter 1"). Tolerant to placement (properties[] or params). Works on the
+ * list-response object directly — properties are inlined there.
+ *
+ * Each "Filter 1" entry is ONE area, verbatim: real area names contain commas
+ * ("UNIT-1,2,3&4 (Common)"), so splitting on them shattered one area into
+ * several bogus ones. An asset with several areas repeats the key instead.
  */
 export function parseAssetAreas(asset: RawDevice): string[] {
   const key = CBM_CONFIG.assets.areaParamKey.toLowerCase()
@@ -107,7 +110,7 @@ export function parseAssetAreas(asset: RawDevice): string[] {
     }
   }
 
-  return [...new Set(values.flatMap((v) => v.split(',').map((s) => s.trim()).filter(Boolean)))]
+  return [...new Set(values.map((v) => v.trim()).filter(Boolean))]
 }
 
 /** Assemble CbmAssets from list-response objects + the children map. */
