@@ -19,37 +19,30 @@ import { contactByKey, type Contact, type ContactMobile } from './contacts'
 import { escalationTiming, sanitizeMatrixTextEnabled } from './appSettings'
 
 /**
- * Trigger-engine documents (custom endpoints; every rule below proven live
- * via cURL probes on 2026-08-18 — not in the MCP registry):
+ * Trigger-engine documents (custom endpoints, not in the MCP registry):
  *
  *   create:  POST /account/notifexp        → { success, data: {_id} }
  *   update:  PUT /account/notifexp        → in-place edit, id stable. The
- *            body must be the FULL STORED DOC (server fields like
- *            devTypeID/orgHostName/added_by included) with edits applied —
- *            a lean create-shape body falls through to create-and-collide
- *            ("An trigger already exists with this title"). PUT IGNORES
- *            the `state` field (stored state survives).
+ *            body must be the full stored document (server fields such as
+ *            devTypeID/orgHostName/added_by included) with edits applied;
+ *            a lean create-shaped body falls through to create-and-collide
+ *            ("An trigger already exists with this title"). PUT ignores
+ *            `state`.
  *   delete:  DELETE /account/notifexp/{id} → { success }
- *   toggle:  GET /account/notifexp/{id}    → FLIPS `state` on/off AND
- *            echoes the full stored doc (the update flow's doc source;
+ *   toggle:  GET /account/notifexp/{id}    → flips `state` on/off and
+ *            echoes the full stored document (the update flow's source;
  *            non-idempotent — setTriggerState re-flips when needed).
  *
- * escalationMatrix string fields (title/message/description) reject the
- * NON-ASCII EM DASH (U+2014) as a bare "Invalid data" — bisected on the
- * platform's own trigger page 2026-08-31: "(", ")", "[", "]", "/" and ":"
- * are all fine there. (The 2026-08-18 probes had over-generalised this into
- * a full character whitelist.) Top-level fields accept everything. See the
- * `sanitizeMatrixText` setting. There is NO occ cap (matrix
- * occValue 720 accepted on POST and PUT). There is NO list endpoint — the
- * app stores every id it creates in cbmAlerts.triggers.
+ * escalationMatrix title/message/description reject the non-ASCII em dash
+ * (U+2014) as a bare "Invalid data"; parentheses, brackets, "/" and ":" are
+ * accepted, and top-level fields accept everything. See sanitizeMatrixText.
+ * There is no occValue cap and no list endpoint — the app stores every id
+ * it creates in cbmAlerts.triggers.
  */
 
 /**
- * Engine `nType`: how often a breached trigger notifies. 'borderCross'
- * fires once when the limit is crossed; 'alwaysAlert' keeps alerting while
- * the breach persists. Only 'borderCross' is cURL-proven from this app —
- * 'alwaysAlert' comes from the endpoint contract; if the engine ever
- * rejects it, this map is the single place to fix.
+ * Engine `nType`: 'borderCross' alerts once when the limit is crossed;
+ * 'alwaysAlert' keeps alerting while the breach persists.
  */
 export const N_TYPE = { once: 'borderCross', always: 'alwaysAlert' } as const
 export type NType = (typeof N_TYPE)[keyof typeof N_TYPE]
@@ -58,20 +51,10 @@ export type NType = (typeof N_TYPE)[keyof typeof N_TYPE]
 export const TRIGGER_BUILDER_VERSION = 14
 
 /**
- * escalationMatrix title/message/description: swap the EM DASH for an ASCII
- * hyphen, and nothing else.
- *
- * The user bisected the engine's "Invalid data" character by character on
- * the platform's own trigger page (2026-08-31): parens, brackets, "/" and
- * ":" are all accepted in matrix strings — only the non-ASCII em dash
- * (U+2014) is refused. The old whitelist flattening ("mm/s" → "mm-s",
- * "(Critical)" → "Critical") was far broader than the real rule and
- * threw away readable copy for nothing. The en dash is mapped too: same
- * character class, and it costs nothing.
- *
- * Gated by the `sanitizeMatrixText` SETTING (default on) rather than a
- * constant, so the dash can be re-tried against the live engine without a
- * rebuild — see services/appSettings.ts.
+ * escalationMatrix title/message/description: replace the em dash (and en
+ * dash) with an ASCII hyphen. The engine rejects U+2014 in matrix strings
+ * and accepts everything else this app writes, so this is the whole
+ * transform. Gated by the `sanitizeMatrixText` setting.
  */
 export function sanitizeMatrixText(text: string): string {
   if (!sanitizeMatrixTextEnabled()) return text
@@ -135,9 +118,8 @@ export interface TriggerPayload {
   eventTags: string[]
   tags: string[]
   activeEscalation: boolean
-  // NO escalationType here: stored docs carry it (server-derived), but the
-  // strict create validator rejects it in a request body — the platform
-  // UI's own create omits it (cURL-proven 2026-08-18).
+  // No escalationType: the server derives it and the create validator
+  // rejects it in a request body.
   escalationMatrix: TriggerEscalationEntry[]
 }
 
@@ -174,13 +156,11 @@ export function currentTimezone(): string {
 }
 
 /**
- * Contact → engine contact, carrying ONLY the addresses this policy notifies.
- *
- * The engine has no channel field: it delivers to whatever address books it
- * finds on the contact, which is why an unpruned payload alerts on mail AND
- * SMS at once. Pruning the arrays is therefore how the app expresses channel.
- * whatsapp/calls are always emptied — they are never selectable in this app,
- * so forwarding them would add channels the user never chose.
+ * Contact → engine contact carrying only the addresses this policy notifies
+ * on. The engine has no channel field — it delivers to every address book
+ * the contact carries — so pruning the arrays is how the channel is
+ * expressed. whatsapp/calls are not selectable here and are always sent
+ * empty.
  */
 function toTriggerContact(contact: Contact, channel: AlertChannel): TriggerContact {
   const raw = contact.raw
@@ -233,15 +213,13 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
   const unit = row.raw.unitSelected?.[channel] || sensorConfig.defaultUnit
   const leftExp = `${row.devID}_${channel}`
 
-  // Title = "{channelSensorName} ({Severity}) [{devID}]". The engine's
-  // unique-title rule is ACCOUNT-WIDE (proven live 2026-08-11: 190 bulk
-  // creates collided on clean titles) and the platform composes the email
-  // subject as "ALERT: {title} {devName}" — so the devID is the compact
-  // unique part that avoids printing the device name twice. A sibling
-  // channel sharing the display name additionally gets the channel id.
-  // With this format a duplicate-title rejection can only mean an
-  // unmanaged orphan of OURS — surfaced as a warning, never worked around
-  // by creating a second alerting trigger.
+  // Title = "{channelSensorName} ({Severity}) [{devID}]". Titles are unique
+  // account-wide and the platform composes the email subject as
+  // "ALERT: {title} {devName}", so the devID is the compact unique part that
+  // avoids repeating the device name. A sibling channel sharing the display
+  // name additionally gets the channel id. A duplicate-title rejection can
+  // therefore only mean an unmanaged orphan of ours — surfaced as a warning,
+  // never worked around by creating a second alerting trigger.
   const siblingSameName = sensorConfig.sensorIds.some(
     (id) =>
       id !== channel &&
@@ -290,12 +268,9 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
     }
     const levelCondition = durationFor(level, severity)
     const levelDuration = durationLabel(levelCondition)
-    /**
-     * The escalation's timing value. Under 'baseRepeats' (default) the engine
-     * counts BASE REPEATS, not datapoints — a 2hr level on a 1hr base is 2.
-     * It has to divide exactly: the field takes integers only, so a level that
-     * does not is skipped rather than rounded into a wrong alert time.
-     */
+    // Under 'baseRepeats' the engine counts base repeats, not datapoints:
+    // a 2hr level on a 1hr base is 2. The field takes integers only, so a
+    // level that does not divide exactly is skipped rather than rounded.
     const repeatCount =
       escalationTiming() === 'baseRepeats'
         ? escalationRepeatCount(level, entry.base, severity)
@@ -309,10 +284,6 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
     escalationMatrix.push({
       level: levelNumber,
       // Escalation email subject: "ALERT: {title} {ordinal} Escalation".
-      // Same rich copy as the top-level fields now that the whitelist is
-      // lifted: the real unit ("mm/s"), em-dashes, and the parenthesised
-      // slot marker. sanitizeMatrixText is a no-op unless the flag is
-      // flipped back — kept around only as the rollback path.
       title: sanitizeMatrixText(`${title} ${ordinal(levelNumber)} Escalation`),
       message: sanitizeMatrixText(
         `${channelName} still above the ${severityWord} limit of ${limit} ${unit} — for more than ${levelDuration}`,
@@ -325,8 +296,7 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
       eventTags: [],
       type: 'occurrenceWithTill',
       condition: {
-        // occValue = base repeats (see above); time/timeFormat still carry
-        // the level's own absolute duration, unchanged.
+        // occValue = base repeats; time/timeFormat = the level's own duration.
         occValue: repeatCount,
         timeFormat: levelCondition.timeFormat,
         time: levelCondition.time,
@@ -350,9 +320,8 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
     description,
     checkRange: false,
     checkCustomRange: false,
-    // Re-derived from the duration rather than reusing the stored occValue:
-    // that number was computed by the sanitizer at load time, so a poll-rate
-    // change would otherwise not reach already-loaded policies.
+    // Derived from the duration at build time rather than read from the
+    // stored occValue, so a poll-rate change reaches already-loaded policies.
     occValue: occFromDuration(baseCondition.time, baseCondition.timeFormat),
     nType: N_TYPE[alertTypeFor(entry.base, severity)],
     soundAlarmConfig: { active: false, alarmTone: 'assets/sounds/alarm.mp3', alarmDurationInSec: 30 },
@@ -364,8 +333,6 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
     timezone: currentTimezone(),
     eventTags: input.eventCategoryId ? [input.eventCategoryId] : [],
     tags: ['hidden'],
-    // NO top-level escalationType: the platform UI's create omits it (the
-    // server derives it) and the strict create validator rejects extras.
     activeEscalation: escalationMatrix.length > 0,
     escalationMatrix,
   }
@@ -392,9 +359,8 @@ interface CreateResponse extends NotifexpResponse {
 
 /** Create a trigger — returns the engine id. */
 export async function createTrigger(payload: TriggerPayload): Promise<string> {
-  // The CREATE endpoint rejects the extra `state` field as "Invalid data"
-  // (observed live 2026-08-10) — POST without it; fresh triggers start
-  // 'on' engine-side. State changes go through setTriggerState.
+  // The create endpoint rejects a `state` field; fresh triggers start 'on'.
+  // State changes go through setTriggerState.
   const { state: _state, ...createBody } = payload
   const response = await api.post<CreateResponse>('/account/notifexp', createBody)
   if (!response.success) {
@@ -412,9 +378,8 @@ interface ToggleResponse {
   data?: { _id?: string; state?: string }
 }
 
-/** Lean payload fields overlaid onto the stored doc for an in-place PUT.
- *  `state` is deliberately absent — PUT ignores it (proven live); state is
- *  restored via the toggle endpoint afterwards. */
+/** Payload fields overlaid onto the stored doc for an in-place PUT. `state`
+ *  is absent — PUT ignores it; it is restored via the toggle afterwards. */
 const UPDATE_FIELDS = [
   'deviceData', 'devID', 'title', 'customShow', 'leftExp', 'operator',
   'rightExp', 'rightExpType', 'message', 'messageType', 'description',
@@ -442,8 +407,8 @@ export async function updateTrigger(
 ): Promise<void> {
   const fetched = await api.get<FullDocResponse>(`/account/notifexp/${id}`)
   if (!fetched?.success || !fetched.data?._id) {
-    // Same live behavior as the toggle: a deleted id answers 200 with
-    // success:false. The sync's update op falls back to re-create.
+    // A deleted id answers 200 with success:false; the sync falls back to
+    // re-create.
     throw new Error(TRIGGER_GONE)
   }
   const doc: Record<string, unknown> = { ...fetched.data }
@@ -458,10 +423,8 @@ export async function updateTrigger(
   }
 }
 
-/** Marker for "the stored trigger no longer exists on the engine". The
- *  toggle GET on a deleted id returns HTTP 200 with success:false — NOT a
- *  404 (observed live 2026-08-19) — so the sync matches on this message to
- *  clear the ref and recreate. */
+/** Marker for "the stored trigger no longer exists on the engine": the
+ *  toggle GET on a deleted id returns 200 with success:false, not a 404. */
 export const TRIGGER_GONE = 'stored trigger no longer exists on the engine'
 
 /**
@@ -491,10 +454,9 @@ export async function deleteTrigger(id: string): Promise<void> {
     }
   } catch (cause) {
     if (cause instanceof ApiError && cause.status === 404) return
-    // The platform 500s when deleting an already-deleted trigger (observed
-    // live 2026-08-10). Verify existence with a GET — but GET on this
-    // endpoint TOGGLES the trigger's state, so on success a SECOND GET
-    // restores it before rethrowing. Missing trigger → goal met, return.
+    // Deleting an already-deleted trigger can 500. Verify with a GET — which
+    // toggles state, so a second GET restores it before rethrowing. A missing
+    // trigger means the goal is met.
     if (cause instanceof ApiError && cause.status >= 500) {
       try {
         const check = await api.get<{ success?: boolean; data?: { _id?: string } }>(

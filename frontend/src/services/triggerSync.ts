@@ -445,10 +445,9 @@ function createLimiter(width: number) {
   }
 }
 
-// SERIAL on purpose: the platform's notifexp backend mishandles concurrent
-// writes on one account ("MongooseError: Cannot set a document's session to
-// a session that has ended", observed live 2026-08-10). The platform UI
-// also only ever writes one trigger at a time.
+// Serial on purpose: the notifexp backend mishandles concurrent writes on one
+// account ("MongooseError: Cannot set a document's session to a session that
+// has ended").
 const OPS_CONCURRENCY = 1
 
 /**
@@ -619,7 +618,7 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
               })
             } catch (cause) {
               // A deleted trigger answers the toggle GET with 200 +
-              // success:false (live 2026-08-19), not a 404 — recognize both.
+              // success:false, not a 404 — recognize both.
               const gone =
                 (cause instanceof ApiError && cause.status === 404) ||
                 (cause instanceof Error && cause.message === TRIGGER_GONE)
@@ -731,10 +730,9 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
           failedOps++
           // Already reported with a specific, actionable message.
           if (cause instanceof HandledOpError) return
-          // The engine answers a rejected write with a bare "Invalid data"
-          // and no field name, which has cost several blind investigations.
-          // Printed as a STRING, not an object: the console collapses objects
-          // behind a "…" and hides exactly the fields worth reading.
+          // The engine's "Invalid data" names no field, so print the exact
+          // body it refused — as a string, because the console collapses
+          // objects and hides the useful fields behind "…".
           if (op.kind !== 'delete') {
             const p = lastBuiltPayload as TriggerPayload | undefined
             console.error(

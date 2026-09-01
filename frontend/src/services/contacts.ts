@@ -1,8 +1,8 @@
 import { api } from './iosense/api'
 
 /**
- * Account contacts for the recipient picker. CUSTOM endpoint (user-provided
- * spec, not in the MCP registry): GET /account/contact.
+ * Account contacts for the recipient picker. Custom endpoint, not in the
+ * MCP registry: GET /account/contact.
  *
  * The trigger engine (POST /account/notifexp) wants FULL platform contact
  * objects in selectedContacts, so the raw document is retained on each

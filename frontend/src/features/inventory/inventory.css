@@ -185,8 +185,8 @@
 /* ── KPI tiles — one Card per metric, tinted by tone ────────────────── */
 
 /* Exactly six metrics, so the track count is stepped rather than auto-fit:
-   auto-fit packs as many as fit and orphans the remainder on its own row
-   (5 + 1 looked broken around 1024px). 6 → 3 → 2 always divides evenly. */
+   auto-fit orphans the remainder on its own row (5 + 1 at tablet widths),
+   whereas 6 → 3 → 2 always divides evenly. */
 .kpi-strip {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -427,7 +427,7 @@
 }
 
 /* Pill fields keep the rounded icon + value trigger; each field shows its
-   name as a small header above the control (user request 2026-08-10). */
+   name as a small header above the control. */
 .filter-toolbar .fds-field-header {
   margin-bottom: 4px;
 }

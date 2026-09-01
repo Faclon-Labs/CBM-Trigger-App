@@ -30,9 +30,8 @@ export interface RawDevice {
   timeCreated?: string
   /**
    * Metadata properties (thresholds, "Filter 1" areas). Inlined in
-   * findUserDevices list responses (confirmed from live payloads 2026-08-06;
-   * the MCP spec table omits it). Filling these is mandatory for trigger
-   * config — the sole source, no per-device metadata endpoint.
+   * findUserDevices list responses and the sole source for trigger config —
+   * there is no per-device metadata endpoint.
    */
   properties?: { propertyName: string; propertyValue: unknown }[]
 }

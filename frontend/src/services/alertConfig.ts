@@ -32,16 +32,15 @@ export interface Duration {
 
 /**
  * Engine escalationMatrix[].condition + recipients. The user configures the
- * DURATION (time + timeFormat) — never an occurrence value directly.
+ * duration (time + timeFormat), never an occurrence value directly.
  *
- * NOTE the level's `occValue` is NOT what gets sent. Under the default
- * 'baseRepeats' timing the engine wants how many times the BASE repeats
- * (escalationRepeatCount), which depends on the base and so is derived at
- * payload-build time in services/triggers.ts. This field only carries the
- * poll-derived number the legacy 'pollOccurrences' mode still uses.
+ * `occValue` here is the poll-derived count and is only sent under the
+ * 'pollOccurrences' timing mode. Under 'baseRepeats' the engine wants the
+ * number of base repeats, which depends on the base and is therefore derived
+ * at payload-build time (escalationRepeatCount) rather than stored.
  */
 export interface EscalationLevel {
-  /** Poll-derived; sent ONLY in 'pollOccurrences' mode — see above. */
+  /** Poll-derived; sent only in 'pollOccurrences' mode. */
   occValue: number
   /** condition.time — how long the breach must persist. */
   time: number
@@ -81,7 +80,7 @@ export interface ThresholdOverride {
   critical?: number
 }
 
-/** How one recipient is notified. Absent from the map = legacy, see channelFor. */
+/** How one recipient is notified. Absent from the map = unset, see channelFor. */
 export type AlertChannel = 'email' | 'sms' | 'both'
 
 export interface SensorAlertEntry {
@@ -195,13 +194,13 @@ export function isConfiguredBase(base: BaseNotification | undefined): boolean {
 /**
  * The channel one recipient is notified on for this policy.
  *
- * A recipient with nothing recorded predates the channel picker, and the
- * engine has been delivering to every address it was handed — so legacy reads
- * as 'both' rather than silently dropping a channel from a live policy.
+ * A recipient with no recorded choice reads as 'both' — the engine delivers
+ * to every address it is handed, so an unset entry keeps that behaviour
+ * rather than silently dropping a channel from a live policy.
  *
- * The result is then clamped to what the contact can actually receive: asking
- * for SMS on a contact with no number would configure a leg that never
- * arrives. `reach` is what the contact HAS, not what was asked for.
+ * The result is clamped to what the contact can actually receive: SMS on a
+ * contact with no number would configure a leg that never arrives. `reach`
+ * is what the contact has, not what was asked for.
  */
 export function channelFor(
   key: string,

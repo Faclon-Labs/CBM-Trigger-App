@@ -4,8 +4,8 @@ import type { Contact, PlatformContact } from './contacts'
 
 /**
  * Contact groups — named clusters of contacts (per area / use case) used
- * for one-click recipient selection. CUSTOM endpoint (user-provided spec,
- * not in the MCP registry): GET /account/groupContact/fetch.
+ * for one-click recipient selection. Custom endpoint, not in the MCP
+ * registry: GET /account/groupContact/fetch.
  *
  * Members are full platform contact documents, so a group member that is
  * absent from /account/contact still resolves in trigger payloads once the

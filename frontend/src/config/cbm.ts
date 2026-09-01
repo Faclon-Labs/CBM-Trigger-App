@@ -1,26 +1,23 @@
 /**
- * CBM deployment mapping — the ONE place that knows how this particular
- * CBM account encodes assets, sensors, thresholds, areas and asset types.
- * Every other module reads from CBM_CONFIG; swapping this file re-targets
- * the whole app at a different account.
+ * CBM deployment mapping — the one place that knows how this account encodes
+ * assets, sensors, thresholds, areas and asset types. Every other module
+ * reads CBM_CONFIG; swapping this file re-targets the app at another account.
  *
- * Confirmed against the live account (2026-08-04):
- * - Assets: devID prefix FLVA_*; master ST65_ASSET holds the full area
- *   list in its "Filter 1" metadata; children via cimconAssetsMap.
+ * - Assets: devID prefix FLVA_*; the master asset holds the full area list
+ *   in its "Filter 1" metadata; children come via cimconAssetsMap.
  * - Thresholds: device metadata `properties[]`, one entry per sensor named
  *   by the sensor label, value "Warning:<num>,Critical:<num>", e.g.
  *   { propertyName: "Velocity", propertyValue: "Warning:4.5,Critical:11.2" }
- * - Asset type: keyword at the end of the device name — Motor → Electrical;
- *   Fan / Pump / Voith → Mechanical.
- * - Live-value sensor channels (used by the upcoming alert evaluation, NOT
- *   for threshold reads): Velocity D35/D37/D131, Acceleration D39/D129/D137,
- *   Noise D136, Temperature D127.
+ * - Asset type: keyword in the device name — Motor → Electrical; anything
+ *   else → Mechanical.
+ * - Live-value sensor channels (trigger conditions, not threshold reads):
+ *   Velocity D35/D37/D131, Acceleration D39/D129/D137, Noise D136,
+ *   Temperature D127.
  *
- * Trigger severity codes (2026-08-07, user-confirmed): severities map to
- * ENMS event categories resolved AT RUNTIME by exact name — category ids
- * differ per account, the names are fixed: "<eventCategoryBase> <code>",
- * e.g. "Velocity Warning", "Aceleration Critical" (single-c "Aceleration"
- * IS the exact platform spelling — do not correct it).
+ * Severities map to ENMS event categories resolved at runtime by name —
+ * category ids differ per account, the names do not: "<eventCategoryBase>
+ * <code>", e.g. "Velocity Warning", "Aceleration Critical". The single-c
+ * "Aceleration" is the platform's own spelling; do not correct it.
  */
 
 export const PLACEHOLDER = '__PLACEHOLDER__'
@@ -34,7 +31,7 @@ export const CBM_LEVELS: readonly CbmLevel[] = ['warning', 'critical'] as const
 export interface CbmSensorMapping {
   key: CbmSensorKey
   label: string
-  /** Live-value channels for this sensor (future alert evaluation). */
+  /** Live-value channels for this sensor (trigger conditions). */
   sensorIds: string[]
   /** Fallback unit; prefer device.unitSelected[sensorId] when present. */
   defaultUnit: string
@@ -86,14 +83,6 @@ export interface CbmConfig {
   >
 }
 
-/**
- * Data polling frequency (user-confirmed 2026-08-10): one datapoint every
- * 10 seconds. Trigger occurrence values are DERIVED from breach durations
- * with this: occValue = durationSeconds / pollIntervalSeconds
- * (30 min → 180 occurrences).
- */
-export const POLL_INTERVAL_SECONDS = 10
-
 export const CBM_CONFIG: CbmConfig = {
   sensorOrder: ['velocity', 'acceleration', 'noise', 'temperature'],
   sensors: {
@@ -111,8 +100,8 @@ export const CBM_CONFIG: CbmConfig = {
       sensorIds: ['D39', 'D129', 'D137'],
       defaultUnit: 'g',
       thresholdPropertyKey: 'Acceleration',
-      // Single-c "Aceleration" is the user-confirmed platform spelling, but
-      // accounts differ — the standard spelling is accepted as an alias.
+      // Single-c "Aceleration" is the platform's spelling; the standard
+      // spelling is accepted as an alias for accounts that use it.
       eventCategoryBase: 'Aceleration',
       eventCategoryAliases: ['Acceleration'],
     },

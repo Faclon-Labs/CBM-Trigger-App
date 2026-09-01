@@ -5,14 +5,13 @@ import { findDevices, type RawDevice } from './devices'
 /**
  * CBM assets: master entries (devID prefix FLVA_*, plus the configured
  * master asset) whose list-response metadata carries the area mapping
- * ("Filter 1") and whose children are the actual monitored devices.
+ * ("Filter 1") and whose children are the monitored devices.
  *
- * Asset → children linkage uses a CUSTOM platform endpoint (spec provided
- * by the user; not in the MCP function registry). BATCH form (2026-08-14):
+ * Asset → children linkage uses a custom platform endpoint (not in the MCP
+ * function registry), batched:
  *   GET /account/map/cimconAssetsMap/getChildrenDevices/{id1,id2,...}
  *   → { success, data: [{ faclonAssetId, devices: string[] }, ...] }
- * A single id still returns the legacy single-object `data` — both shapes
- * are tolerated.
+ * A single id returns a single-object `data`; both shapes are accepted.
  */
 export interface CbmAsset {
   assetId: string
