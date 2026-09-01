@@ -1,5 +1,6 @@
 import { api, ApiError } from './iosense/api'
-import { CBM_LEVELS, POLL_INTERVAL_SECONDS, type CbmLevel, type CbmSensorKey } from '../config/cbm'
+import { CBM_LEVELS, type CbmLevel, type CbmSensorKey } from '../config/cbm'
+import { pollIntervalSeconds } from './appSettings'
 
 /**
  * Alert configuration (Status + Base + Escalations), persisted on the
@@ -22,7 +23,7 @@ export type EscalationTimeFormat = 'minute' | 'hour'
  */
 export type AlertType = 'once' | 'always'
 
-/** One breach duration; occValue is DERIVED (duration / 10s poll rate). */
+/** One breach duration; occValue is DERIVED (duration / poll rate). */
 export interface Duration {
   occValue: number
   time: number
@@ -31,11 +32,16 @@ export interface Duration {
 
 /**
  * Engine escalationMatrix[].condition + recipients. The user configures the
- * DURATION (time + timeFormat); `occValue` is always DERIVED from it via
- * the 10s polling rate (occFromDuration) — never user-editable.
+ * DURATION (time + timeFormat) — never an occurrence value directly.
+ *
+ * NOTE the level's `occValue` is NOT what gets sent. Under the default
+ * 'baseRepeats' timing the engine wants how many times the BASE repeats
+ * (escalationRepeatCount), which depends on the base and so is derived at
+ * payload-build time in services/triggers.ts. This field only carries the
+ * poll-derived number the legacy 'pollOccurrences' mode still uses.
  */
 export interface EscalationLevel {
-  /** DERIVED: datapoints in breach = durationSeconds / pollInterval. */
+  /** Poll-derived; sent ONLY in 'pollOccurrences' mode — see above. */
   occValue: number
   /** condition.time — how long the breach must persist. */
   time: number
@@ -135,13 +141,39 @@ export const EMPTY_ALERT_CONFIG: CbmAlertConfig = { version: 1, devices: {} }
 export const DEFAULT_BASE_TIME = 30
 export const DEFAULT_BASE_TIME_FORMAT: EscalationTimeFormat = 'minute'
 
-/** Duration → engine occurrence value (datapoints at the 10s poll rate). */
+/**
+ * Duration → engine occurrence value (datapoints in breach at the configured
+ * poll rate). The rate is a SETTING, not a constant — 30s accounts exist —
+ * so this must never be inlined as "/ 10".
+ */
 export function occFromDuration(
   time: number,
   timeFormat: EscalationTimeFormat,
 ): number {
   const seconds = timeFormat === 'hour' ? time * 3600 : time * 60
-  return Math.max(1, Math.round(seconds / POLL_INTERVAL_SECONDS))
+  return Math.max(1, Math.round(seconds / pollIntervalSeconds()))
+}
+
+/**
+ * How many times the BASE repeats before this escalation level fires — the
+ * value the engine wants in `escalationMatrix[].condition.occValue` under the
+ * 'baseRepeats' timing mode.
+ *
+ * Returns null when the level is not a WHOLE multiple of the base (a 1hr base
+ * with a 1hr30 level is 1.5, and the engine field takes only integers), so
+ * every caller has to decide explicitly rather than silently rounding.
+ */
+export function escalationRepeatCount(
+  level: EscalationLevel,
+  base: BaseNotification | undefined,
+  severity: CbmLevel,
+): number | null {
+  if (base == null) return null
+  const baseMinutes = minutesFor(base, severity)
+  const levelMinutes = minutesFor(level, severity)
+  if (!(baseMinutes > 0) || !(levelMinutes > 0)) return null
+  const count = levelMinutes / baseMinutes
+  return Number.isInteger(count) && count >= 1 ? count : null
 }
 
 /** Human duration for email copy: "30 minutes", "1 hour", "2 hours". */
@@ -451,7 +483,7 @@ function sanitizeBase(raw: unknown): BaseNotification | null {
   // Legacy occ-only base: reconstruct the duration from occ × poll rate.
   const occ = Number((raw as { occValue?: unknown }).occValue)
   const seconds =
-    Number.isFinite(occ) && occ > 0 ? occ * POLL_INTERVAL_SECONDS : DEFAULT_BASE_TIME * 60
+    Number.isFinite(occ) && occ > 0 ? occ * pollIntervalSeconds() : DEFAULT_BASE_TIME * 60
   const asHours = seconds % 3600 === 0
   const migratedTime = asHours ? seconds / 3600 : Math.max(1, Math.round(seconds / 60))
   const migratedFormat: EscalationTimeFormat = asHours ? 'hour' : 'minute'

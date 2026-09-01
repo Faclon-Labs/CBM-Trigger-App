@@ -9,7 +9,9 @@ import { channelFor, type AlertChannel, type AlertType } from '../../services/al
 import { contactNameByKey, recipientKey, type Contact } from '../../services/contacts'
 import { PillToggle } from './PillToggle'
 import { fetchContactGroups, type ContactGroup } from '../../services/contactGroups'
-import type { DurationDraft, PolicyDraft } from './escalationDraft'
+import type { DurationDraft, PolicyDraft, PolicyDraftMode } from './escalationDraft'
+import { pollRateLabel } from '../../services/appSettings'
+import { formatMinutes } from './format'
 
 /**
  * One duration field: number + unit toggle (+ the base's alert-type circle).
@@ -120,6 +122,31 @@ interface EscalationEditorProps {
   lockedKeys?: Set<string>
 }
 
+/**
+ * Read-only line under the duration input showing what the engine receives.
+ * Base → occurrences at the configured poll rate. Escalation under the
+ * 'baseRepeats' timing → the number of base repeats, which is the number the
+ * user is really choosing.
+ */
+function ConditionHint({ field, mode }: { field: DurationDraft; mode: PolicyDraftMode }) {
+  if (mode === 'level' && field.baseMinutes != null) {
+    if (field.baseMultiple == null) return null
+    const total = field.baseMultiple * field.baseMinutes
+    return (
+      <p className="occ-hint" data-testid="condition-hint">
+        = {field.baseMultiple} × the {formatMinutes(field.baseMinutes)} base limit — fires{' '}
+        {formatMinutes(total)} after the breach starts
+      </p>
+    )
+  }
+  if (field.derivedOcc == null) return null
+  return (
+    <p className="occ-hint" data-testid="condition-hint">
+      ≈ {field.derivedOcc} occurrence{field.derivedOcc === 1 ? '' : 's'} at {pollRateLabel()} polling
+    </p>
+  )
+}
+
 /** Which addresses a contact actually has — drives which icons can appear. */
 const reachOf = (contact: Contact) => ({ email: contact.email, mobile: contact.mobile })
 
@@ -187,7 +214,7 @@ function ChannelPicker({
 /**
  * The notification form body (base and escalation levels alike): breach
  * duration + recipients. The engine occurrence value is derived from the
- * duration (10s polling) and shown as a read-only hint.
+ * duration at the configured poll rate) and shown as a read-only hint.
  */
 export function EscalationEditor({ draft, contacts, lockedKeys }: EscalationEditorProps) {
   const { recipients, search } = draft
@@ -301,12 +328,11 @@ export function EscalationEditor({ draft, contacts, lockedKeys }: EscalationEdit
           }
         />
       )}
-      {!draft.split && draft.warning.derivedOcc != null && !draft.warning.error && (
-        <p className="occ-hint">
-          ≈ {draft.warning.derivedOcc} occurrence{draft.warning.derivedOcc === 1 ? '' : 's'} at 10s
-          polling
-        </p>
-      )}
+      {/* What the engine will actually receive for this slot. The BASE counts
+          datapoints at the poll rate; an escalation counts BASE REPEATS, so
+          the two need different sentences. The poll rate is a setting — never
+          write "10s" here. */}
+      {!draft.split && !draft.warning.error && <ConditionHint field={draft.warning} mode={draft.mode} />}
 
       <div className="recipient-picker">
         <p className="recipient-label">Select Recipient</p>

@@ -11,6 +11,7 @@ import {
   type EscalationLevel,
   type EscalationTimeFormat,
 } from '../../services/alertConfig'
+import { escalationTiming } from '../../services/appSettings'
 import { formatMinutes } from './format'
 import type { SeverityBounds, SlotBounds } from './validation'
 
@@ -30,6 +31,14 @@ export interface DurationDraft {
   error: string | null
   /** Derived engine occurrence value for the current input (display). */
   derivedOcc: number | null
+  /**
+   * 'baseRepeats' timing only: how many base repeats this duration works out
+   * to, for the editor hint. null when the slot is the base, when no base is
+   * known, or when the value is not a whole multiple (the error covers that).
+   */
+  baseMultiple: number | null
+  /** The base duration this field divides by, for the hint's wording. */
+  baseMinutes: number | null
 }
 
 export interface PolicyDraft {
@@ -125,14 +134,47 @@ function boundsError(minutes: number | null, bounds: SlotBounds): string | null 
   if (bounds.max != null && minutes >= bounds.max.minutes) {
     return `Must be shorter than ${bounds.max.label} (${formatMinutes(bounds.max.minutes)}).`
   }
+  return multipleError(minutes, bounds)
+}
+
+/**
+ * Divisibility, only under the 'baseRepeats' timing: the engine counts base
+ * repeats, so an escalation must be a WHOLE multiple of its base (and a base
+ * must divide every level already built on it). Under 'pollOccurrences' any
+ * duration is valid, so the check is mode-gated rather than unconditional.
+ */
+function multipleError(minutes: number, bounds: SlotBounds): string | null {
+  if (escalationTiming() !== 'baseRepeats') return null
+
+  // Editing a LEVEL: must be a whole multiple of every device's base.
+  for (const base of bounds.multipleOf ?? []) {
+    if (base <= 0 || minutes % base === 0) continue
+    const ratio = minutes / base
+    const lower = Math.floor(ratio) * base
+    const upper = Math.ceil(ratio) * base
+    const suggestion =
+      lower > 0 ? `${formatMinutes(lower)} or ${formatMinutes(upper)}` : formatMinutes(upper)
+    return `${formatMinutes(minutes)} is ${round2(ratio)} × the ${formatMinutes(base)} base limit — the engine counts whole base repeats. Try ${suggestion}.`
+  }
+
+  // Editing the BASE: must divide every escalation already configured on it.
+  for (const level of bounds.divisorOf ?? []) {
+    if (minutes <= 0 || level % minutes === 0) continue
+    return `A ${formatMinutes(minutes)} base does not divide the ${formatMinutes(level)} escalation below it (${round2(level / minutes)} repeats) — change that level first, or pick a base that divides it.`
+  }
   return null
+}
+
+/** 1.5 → "1.5", 2.6666 → "2.67" (ratios in the divisibility message). */
+function round2(value: number): number {
+  return Math.round(value * 100) / 100
 }
 
 /**
  * Form state for one trigger notification (base or escalation level): a
  * breach duration (time + unit) + recipients, plus — for the base — the
  * engine's alert type. The occurrence value is DERIVED (durationSeconds /
- * 10s poll) and never edited directly.
+ * poll rate) and never edited directly.
  *
  * A slot can be SPLIT so warning and critical wait different amounts; each
  * side then validates against its OWN severity chain, while a shared
@@ -165,16 +207,18 @@ export function usePolicyDraft(initial: PolicyDraftInitial): PolicyDraft {
     return { time: value, timeFormat, occValue: occFromDuration(value, timeFormat) }
   }
 
-  const warningError = boundsError(
-    minutesOf(warning),
-    (split ? bounds?.warning : bounds?.shared) ?? {},
-  )
-  const criticalError = split ? boundsError(minutesOf(critical), bounds?.critical ?? {}) : null
+  // An unsplit field must satisfy BOTH severity chains, so it validates
+  // against `shared`; a split slot validates each side against its own.
+  const warningBounds = (split ? bounds?.warning : bounds?.shared) ?? {}
+  const criticalBounds = bounds?.critical ?? {}
+  const warningError = boundsError(minutesOf(warning), warningBounds)
+  const criticalError = split ? boundsError(minutesOf(critical), criticalBounds) : null
 
   const field = (
     state: FieldState,
     set: (next: FieldState) => void,
     fieldError: string | null,
+    fieldBounds: SlotBounds,
   ): DurationDraft => ({
     amount: state.amount,
     unit: state.unit,
@@ -182,6 +226,15 @@ export function usePolicyDraft(initial: PolicyDraftInitial): PolicyDraft {
     setUnit: (unit) => set({ ...state, unit }),
     error: fieldError,
     derivedOcc: conditionOf(state)?.occValue ?? null,
+    baseMinutes: fieldBounds.multipleOf?.[0] ?? null,
+    baseMultiple: (() => {
+      if (escalationTiming() !== 'baseRepeats') return null
+      const base = fieldBounds.multipleOf?.[0]
+      const minutes = minutesOf(state)
+      if (base == null || base <= 0 || minutes == null) return null
+      const count = minutes / base
+      return Number.isInteger(count) ? count : null
+    })(),
   })
 
   /** Shared gate for both submit paths: durations, ordering, recipients. */
@@ -209,8 +262,8 @@ export function usePolicyDraft(initial: PolicyDraftInitial): PolicyDraft {
     mode: initial.mode,
     split,
     setSplit,
-    warning: field(warning, setWarning, warningError),
-    critical: field(critical, setCritical, criticalError),
+    warning: field(warning, setWarning, warningError, warningBounds),
+    critical: field(critical, setCritical, criticalError, criticalBounds),
     alertType,
     setAlertType,
     criticalAlertType,

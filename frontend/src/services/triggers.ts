@@ -7,6 +7,7 @@ import {
   alertTypeFor,
   channelFor,
   durationFor,
+  escalationRepeatCount,
   durationLabel,
   isConfiguredLevel,
   occFromDuration,
@@ -15,6 +16,7 @@ import {
   type SensorAlertEntry,
 } from './alertConfig'
 import { contactByKey, type Contact, type ContactMobile } from './contacts'
+import { escalationTiming, sanitizeMatrixTextEnabled } from './appSettings'
 
 /**
  * Trigger-engine documents (custom endpoints; every rule below proven live
@@ -32,12 +34,12 @@ import { contactByKey, type Contact, type ContactMobile } from './contacts'
  *            echoes the full stored doc (the update flow's doc source;
  *            non-idempotent — setTriggerState re-flips when needed).
  *
- * escalationMatrix string fields (title/message/description) USED TO BE
- * validated against a CHARACTER WHITELIST — letters, digits, spaces, "-",
- * ".", ",", "_" only; "/", "(", ")", ":", "—" etc. were rejected as a bare
- * "Invalid data" (probe-bisected). Top-level fields were always exempt.
- * The platform team LIFTED it (user-confirmed 2026-08-27) — see
- * SANITIZE_MATRIX_TEXT below for the rollback. There is NO occ cap (matrix
+ * escalationMatrix string fields (title/message/description) reject the
+ * NON-ASCII EM DASH (U+2014) as a bare "Invalid data" — bisected on the
+ * platform's own trigger page 2026-08-31: "(", ")", "[", "]", "/" and ":"
+ * are all fine there. (The 2026-08-18 probes had over-generalised this into
+ * a full character whitelist.) Top-level fields accept everything. See the
+ * `sanitizeMatrixText` setting. There is NO occ cap (matrix
  * occValue 720 accepted on POST and PUT). There is NO list endpoint — the
  * app stores every id it creates in cbmAlerts.triggers.
  */
@@ -53,35 +55,27 @@ export const N_TYPE = { once: 'borderCross', always: 'alwaysAlert' } as const
 export type NType = (typeof N_TYPE)[keyof typeof N_TYPE]
 
 /** Bump when the payload mapping changes → forces a re-sync for all. */
-export const TRIGGER_BUILDER_VERSION = 11
+export const TRIGGER_BUILDER_VERSION = 14
 
 /**
- * The matrix character whitelist was LIFTED by the platform team (user
- * confirmed 2026-08-27), so escalation strings send the same rich copy as
- * the top-level fields again: real units ("mm/s"), em-dashes, and the
- * "(devID/channel/severity)" marker.
+ * escalationMatrix title/message/description: swap the EM DASH for an ASCII
+ * hyphen, and nothing else.
  *
- * Kept as a flag rather than deleted: if the engine ever starts rejecting
- * rich matrix strings as a bare "Invalid data" again, flipping this back to
- * true is the whole rollback (then bump TRIGGER_BUILDER_VERSION to re-sync).
- * tests/tmp-triggers.mjs asserts the rich strings, so an accidental flip
- * back fails the suite.
- */
-export const SANITIZE_MATRIX_TEXT = false
-
-/**
- * escalationMatrix title/message/description under the engine's old
- * character whitelist. Dash-like separators and "/" become "-" to stay
- * readable ("mm/s" → "mm-s"); everything else outside the whitelist is
- * dropped. Inert while SANITIZE_MATRIX_TEXT is false.
+ * The user bisected the engine's "Invalid data" character by character on
+ * the platform's own trigger page (2026-08-31): parens, brackets, "/" and
+ * ":" are all accepted in matrix strings — only the non-ASCII em dash
+ * (U+2014) is refused. The old whitelist flattening ("mm/s" → "mm-s",
+ * "(Critical)" → "Critical") was far broader than the real rule and
+ * threw away readable copy for nothing. The en dash is mapped too: same
+ * character class, and it costs nothing.
+ *
+ * Gated by the `sanitizeMatrixText` SETTING (default on) rather than a
+ * constant, so the dash can be re-tried against the live engine without a
+ * rebuild — see services/appSettings.ts.
  */
 export function sanitizeMatrixText(text: string): string {
-  if (!SANITIZE_MATRIX_TEXT) return text
-  return text
-    .replace(/[/—–:;]/g, '-')
-    .replace(/[^A-Za-z0-9 .,_-]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
+  if (!sanitizeMatrixTextEnabled()) return text
+  return text.replace(/[—–]/g, '-')
 }
 
 /** 1 → "1st", 2 → "2nd", 3 → "3rd", 4 → "4th"… (escalation email titles). */
@@ -270,7 +264,7 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
   // Email copy: the platform composes the subject as "ALERT: {title}" +
   // "{message}" and the body prints message + a "Device:-" line, so neither
   // repeats the device name or the sensor name in brackets. The breach
-  // duration comes from the base condition (occ = duration / 10s poll).
+  // duration comes from the base condition (occ = duration / poll rate).
   const severityWord = severityLabel.toLowerCase()
   // Every duration below is the one THIS severity waits: a split slot
   // makes warning and critical differ (durationFor resolves both shapes).
@@ -296,6 +290,22 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
     }
     const levelCondition = durationFor(level, severity)
     const levelDuration = durationLabel(levelCondition)
+    /**
+     * The escalation's timing value. Under 'baseRepeats' (default) the engine
+     * counts BASE REPEATS, not datapoints — a 2hr level on a 1hr base is 2.
+     * It has to divide exactly: the field takes integers only, so a level that
+     * does not is skipped rather than rounded into a wrong alert time.
+     */
+    const repeatCount =
+      escalationTiming() === 'baseRepeats'
+        ? escalationRepeatCount(level, entry.base, severity)
+        : levelCondition.occValue
+    if (repeatCount == null) {
+      warnings.push(
+        `${slot}: level ${levelNumber} (${levelDuration}) is not a whole multiple of the base (${baseDuration}) — level skipped`,
+      )
+      continue
+    }
     escalationMatrix.push({
       level: levelNumber,
       // Escalation email subject: "ALERT: {title} {ordinal} Escalation".
@@ -315,7 +325,9 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
       eventTags: [],
       type: 'occurrenceWithTill',
       condition: {
-        occValue: levelCondition.occValue,
+        // occValue = base repeats (see above); time/timeFormat still carry
+        // the level's own absolute duration, unchanged.
+        occValue: repeatCount,
         timeFormat: levelCondition.timeFormat,
         time: levelCondition.time,
       },
@@ -338,7 +350,10 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
     description,
     checkRange: false,
     checkCustomRange: false,
-    occValue: baseCondition.occValue,
+    // Re-derived from the duration rather than reusing the stored occValue:
+    // that number was computed by the sanitizer at load time, so a poll-rate
+    // change would otherwise not reach already-loaded policies.
+    occValue: occFromDuration(baseCondition.time, baseCondition.timeFormat),
     nType: N_TYPE[alertTypeFor(entry.base, severity)],
     soundAlarmConfig: { active: false, alarmTone: 'assets/sounds/alarm.mp3', alarmDurationInSec: 30 },
     scope: { [leftExp]: input.lastValue ?? '0' },

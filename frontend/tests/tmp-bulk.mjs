@@ -67,12 +67,13 @@ await modal.waitFor()
 await modal.getByRole('combobox', { name: 'Notification' }).click()
 // The SelectInput menu portals out of the modal — look it up page-level.
 await page.getByRole('menuitemradio', { name: '1st Escalation' }).click()
-await modal.locator('.buffer-row input').fill('45')
+// Whole multiple of the 30min base (45min would be 1.5 repeats).
+await modal.locator('.buffer-row input').fill('60')
 await modal.getByText('Vijay Chintala').click()
 await modal.getByRole('button', { name: 'Apply', exact: true }).click()
 await page.waitForTimeout(400)
 const escCells = await row('Cooling Fan A1810').locator('.col-escalation .esc-card').first().textContent()
-check('escalation applied to selected row', escCells?.includes('45min') === true && escCells?.includes('Vijay') === true, escCells ?? '')
+check('escalation applied to selected row', escCells?.includes('60min') === true && escCells?.includes('Vijay') === true, escCells ?? '')
 const baseAfterLevel = await row('Cooling Fan A1810').locator('.col-base .esc-card').textContent()
 check('base slot untouched by level apply', baseAfterLevel?.includes('Devi') === true, baseAfterLevel ?? '')
 

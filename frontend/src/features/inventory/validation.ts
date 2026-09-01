@@ -65,6 +65,18 @@ export interface DurationBound {
 export interface SlotBounds {
   min?: DurationBound
   max?: DurationBound
+  /**
+   * Divisibility, for the 'baseRepeats' escalation timing: the engine counts
+   * BASE REPEATS, so a level's duration must be a whole multiple of its base.
+   * Arrays because a bulk/cluster edit writes one value to several devices,
+   * and it has to work for every one of their bases.
+   *
+   * - editing a LEVEL → `multipleOf` holds each device's base minutes.
+   * - editing the BASE → `divisorOf` holds each configured level's minutes,
+   *   since lowering the base can break a level that already depends on it.
+   */
+  multipleOf?: number[]
+  divisorOf?: number[]
 }
 
 /** Notification slot: the base, or a 0-based escalation level. */
@@ -103,7 +115,22 @@ export function slotBounds(
     minutes: c.minutes,
     label: slotLabel(c.index === -1 ? 'base' : c.index),
   })
-  return { min: lower && bound(lower), max: upper && bound(upper) }
+  // The base's minutes are needed by EVERY level, not just the one directly
+  // above it — `min` only ever carries the nearest neighbour, so divisibility
+  // travels separately.
+  const baseMinutes = chain.find((c) => c.index === -1)?.minutes
+  const levelMinutes = chain.filter((c) => c.index >= 0).map((c) => c.minutes)
+  return {
+    min: lower && bound(lower),
+    max: upper && bound(upper),
+    ...(slot === 'base'
+      ? levelMinutes.length > 0
+        ? { divisorOf: levelMinutes }
+        : {}
+      : baseMinutes != null
+        ? { multipleOf: [baseMinutes] }
+        : {}),
+  }
 }
 
 /**
@@ -135,10 +162,19 @@ export function boundsFor(
  */
 export function mergeBounds(list: SlotBounds[]): SlotBounds {
   const merged: SlotBounds = {}
+  // min/max collapse to the strictest single value, but divisibility CANNOT:
+  // bases of 30 and 45 minutes are two separate constraints, and keeping only
+  // one would silently accept a duration that breaks the other device.
+  const multipleOf = new Set<number>()
+  const divisorOf = new Set<number>()
   for (const b of list) {
     if (b.min && (merged.min == null || b.min.minutes > merged.min.minutes)) merged.min = b.min
     if (b.max && (merged.max == null || b.max.minutes < merged.max.minutes)) merged.max = b.max
+    for (const m of b.multipleOf ?? []) multipleOf.add(m)
+    for (const d of b.divisorOf ?? []) divisorOf.add(d)
   }
+  if (multipleOf.size > 0) merged.multipleOf = [...multipleOf].sort((a, b) => a - b)
+  if (divisorOf.size > 0) merged.divisorOf = [...divisorOf].sort((a, b) => a - b)
   return merged
 }
 

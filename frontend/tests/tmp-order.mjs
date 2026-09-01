@@ -128,10 +128,21 @@ check(
 await popover.getByRole('button', { name: 'Save' }).click()
 await page.waitForTimeout(300)
 check('base save blocked', await popover.isVisible())
-await amount().fill('45')
+// 30min, not 45: the base must also DIVIDE the 1hr escalation below it
+// (45min would leave that level at 1.33 base repeats).
+await amount().fill('30')
 await popover.getByRole('button', { name: 'Minutes' }).click()
 await page.waitForTimeout(100)
 check('valid base accepted', (await fieldError().count()) === 0)
+await amount().fill('45')
+await page.waitForTimeout(100)
+check(
+  'a base that does not divide the 1hr level is refused',
+  (await fieldError().textContent())?.includes('1.33') === true,
+  await fieldError().textContent(),
+)
+await amount().fill('30')
+await page.waitForTimeout(100)
 await page.keyboard.press('Escape')
 
 // ─── Bulk modal uses the strictest window across the selection ───────────

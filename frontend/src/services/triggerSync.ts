@@ -3,7 +3,9 @@ import {
   alertTypeFor,
   channelFor,
   durationFor,
+  escalationRepeatCount,
   isConfiguredBase,
+  occFromDuration,
   isConfiguredLevel,
   type AlertChannel,
   type CbmAlertConfig,
@@ -13,6 +15,7 @@ import {
 } from './alertConfig'
 import type { DeviceInventoryRow } from './cbmParser'
 import { contactByKey, type Contact } from './contacts'
+import { escalationTiming, settingsFingerprint } from './appSettings'
 import { resolveCategoryId, resolveEventCategoryIds } from './eventCategories'
 import {
   buildTriggerPayload,
@@ -23,6 +26,7 @@ import {
   setTriggerState,
   TRIGGER_GONE,
   TRIGGER_BUILDER_VERSION,
+  type TriggerPayload,
 } from './triggers'
 import { api, ApiError } from './iosense/api'
 
@@ -214,6 +218,9 @@ function slotHash(
   return djb2(
     JSON.stringify([
       TRIGGER_BUILDER_VERSION,
+      // Timing mode + poll rate change every payload, so a settings flip must
+      // invalidate every hash rather than leaving live triggers on old values.
+      settingsFingerprint(),
       devID,
       sensor,
       channel,
@@ -221,7 +228,14 @@ function slotHash(
       limit,
       // Per-severity: a split slot sends a different duration (and, for the
       // base, a different nType) to each severity's trigger.
-      entry.base ? durationFor(entry.base, severity).occValue : null,
+      // Re-derived like the payload (see triggers.ts) so a poll-rate change
+      // is a real hash change rather than a silent divergence.
+      entry.base
+        ? occFromDuration(
+            durationFor(entry.base, severity).time,
+            durationFor(entry.base, severity).timeFormat,
+          )
+        : null,
       alertTypeFor(entry.base, severity),
       sortedResolvedEmails(entry.base?.recipients ?? [], contacts, entry.channels),
       entry.escalations
@@ -229,7 +243,11 @@ function slotHash(
         .map((level) => {
           const condition = durationFor(level, severity)
           return [
-            condition.occValue,
+            // The value actually SENT — under 'baseRepeats' that is the base
+            // multiple, so changing the base's duration re-syncs its levels.
+            escalationTiming() === 'baseRepeats'
+              ? escalationRepeatCount(level, entry.base, severity)
+              : condition.occValue,
             condition.time,
             condition.timeFormat,
             sortedResolvedEmails(level.recipients, contacts, entry.channels),
@@ -571,6 +589,9 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
   await Promise.all(
     ops.map((op) =>
       limit(async () => {
+        // Captured so the catch can print the exact body the engine refused
+        // — its "Invalid data" response names no field.
+        let lastBuiltPayload: unknown
         try {
           if (op.kind === 'delete') {
             await withRetry(() => deleteTrigger(op.id))
@@ -636,6 +657,9 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
             lastValue: lastValues.get(`${slot.devID}|${slot.channel}`) ?? null,
           }
           const built = buildTriggerPayload(buildInput)
+          // Kept for the catch below: the engine names no field when it
+          // rejects, so the body has to be logged alongside the error.
+          lastBuiltPayload = built.payload
           warnings.push(...built.warnings)
           // Duplicate-title = an unmanaged orphan of OURS (titles embed the
           // devID): never "work around" it by creating a second alerting
@@ -707,6 +731,22 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
           failedOps++
           // Already reported with a specific, actionable message.
           if (cause instanceof HandledOpError) return
+          // The engine answers a rejected write with a bare "Invalid data"
+          // and no field name, which has cost several blind investigations.
+          // Printed as a STRING, not an object: the console collapses objects
+          // behind a "…" and hides exactly the fields worth reading.
+          if (op.kind !== 'delete') {
+            const p = lastBuiltPayload as TriggerPayload | undefined
+            console.error(
+              `[cbm] engine rejected ${op.kind}: ${cause instanceof Error ? cause.message : String(cause)}\n` +
+                `  rightExp=${JSON.stringify(p?.rightExp)} condition=${JSON.stringify(p?.condition)}\n` +
+                `  occValue=${JSON.stringify(p?.occValue)} nType=${JSON.stringify(p?.nType)}\n` +
+                `  unit=${JSON.stringify(p?.deviceData?.[0]?.unit)} sensorName=${JSON.stringify(p?.deviceData?.[0]?.sensorName)}\n` +
+                `  eventTags=${JSON.stringify(p?.eventTags)} contacts=${p?.selectedContacts?.length}\n` +
+                `  escalations=${p?.escalationMatrix?.length} activeEscalation=${p?.activeEscalation}\n` +
+                `  FULL: ${JSON.stringify(p)}`,
+            )
+          }
           const what =
             op.kind === 'delete'
               ? `delete trigger ${op.id}`

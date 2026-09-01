@@ -130,7 +130,8 @@ check(
   (await channelBtn('Rahul Sharma', 'email').getAttribute('aria-disabled')) === null,
 )
 
-await page.locator('.escalation-popover .buffer-row input').first().fill('45')
+// 60min = 2 base repeats; 45min would be 1.5 and the level would be skipped.
+await page.locator('.escalation-popover .buffer-row input').first().fill('60')
 await page.locator('.escalation-popover').getByRole('button', { name: 'Save' }).click()
 await page.waitForTimeout(600)
 check('phase B console clean', errors.length === 0, JSON.stringify(errors))

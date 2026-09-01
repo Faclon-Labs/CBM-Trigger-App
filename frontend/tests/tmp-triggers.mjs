@@ -95,7 +95,8 @@ const browser = await chromium.launch()
   const refs = withRefs.at(-1)?.config.cbmAlerts.triggers.FLVM_A1810.velocity.D35
   check('trigger ids persisted in config', Boolean(refs?.warning?.id && refs?.critical?.id), saves.at(-1)?.config?.cbmAlerts?.triggers)
 
-  // Add escalation level 1 (45 min — must outlast the 30min base): content
+  // Add escalation level 1. Under 'baseRepeats' timing the level must be a
+  // WHOLE multiple of the 30min base, so 1hr (= 2 repeats), not 45min.
   // edits are IN-PLACE — GET the
   // full doc (state flips), PUT it back with the matrix, toggle-GET to
   // restore state (PUT ignores `state`; probe-proven 2026-08-18).
@@ -103,7 +104,7 @@ const browser = await chromium.launch()
   const savesBeforeEdit = saves.length
   await row.locator('.col-escalation .esc-card').first().click()
   await popover.waitFor()
-  await popover.locator('.buffer-row input').fill('45')
+  await popover.locator('.buffer-row input').fill('60')
   await popover.getByTestId('recipient-list').locator('.recipient-row', { hasText: 'Vijay Chintala' }).click()
   await popover.getByRole('button', { name: 'Save' }).click()
   await page.waitForTimeout(2200)
@@ -133,32 +134,35 @@ const browser = await chromium.launch()
   check('phase A saves grew', saves.length > savesBeforeEdit)
   const matrix = editPuts[0]?.body.escalationMatrix
   check(
-    'matrix condition {occ 270 derived, minute, 45}',
+    'matrix condition: occ is the BASE REPEAT COUNT (60min / 30min base = 2)',
     matrix?.length === 1 &&
       matrix[0].level === 1 &&
       matrix[0].type === 'occurrenceWithTill' &&
-      JSON.stringify(matrix[0].condition) === JSON.stringify({ occValue: 270, timeFormat: 'minute', time: 45 }),
+      JSON.stringify(matrix[0].condition) === JSON.stringify({ occValue: 2, timeFormat: 'minute', time: 60 }),
     matrix,
   )
-  // Whitelist lifted 2026-08-27: the matrix carries the SAME rich copy as
-  // the top-level fields — parens/brackets in the title, a real "mm/s", and
-  // em-dashes. These assertions are the regression trap for a silent
-  // re-sanitize (e.g. SANITIZE_MATRIX_TEXT flipped back by accident).
+  // The engine refuses ONLY the em dash in matrix strings (user-bisected
+  // 2026-08-31 — parens, brackets and "/" are fine). So the title keeps its
+  // full trigger form, the unit stays "mm/s", and just "—" becomes "-".
   check(
-    'matrix title keeps the full trigger title, ends 1st Escalation',
+    'matrix title keeps parens and brackets',
     matrix?.[0]?.title === 'Velocity (Warning) [FLVM_A1810] 1st Escalation',
     matrix?.[0]?.title,
   )
   check(
-    'matrix message keeps the real unit and em-dash',
+    'matrix message keeps "mm/s" but swaps the em dash for a hyphen',
     matrix?.[0]?.message ===
-      'Velocity still above the warning limit of 4.5 mm/s — for more than 45 minutes',
+      'Velocity still above the warning limit of 4.5 mm/s - for more than 60 minutes',
     matrix?.[0]?.message,
   )
   check(
-    'matrix description keeps the parenthesised slot marker',
-    matrix?.[0]?.description?.includes('(FLVM_A1810/D35/warning)') === true &&
-      matrix?.[0]?.description?.includes('—') === true,
+    'no em dash reaches any matrix string',
+    (matrix ?? []).every((e) => ![e.title, e.message, e.description].some((t) => /[—–]/.test(t))),
+    JSON.stringify(matrix?.[0]),
+  )
+  check(
+    'matrix description keeps the (devID/channel/severity) marker',
+    matrix?.[0]?.description?.includes('(FLVM_A1810/D35/warning)') === true,
     matrix?.[0]?.description,
   )
   check('matrix contacts resolved (Vijay)', matrix?.[0]?.selectedContacts?.[0]?._id === 'c2', matrix?.[0]?.selectedContacts)
@@ -366,8 +370,8 @@ const browser = await chromium.launch()
   const velPost = posts.find((w) => w.body.leftExp === 'FLVM_A1810_D35' && w.body.rightExp === 4.5)
   const migrated = velPost?.body.escalationMatrix?.[0]
   check(
-    'migrated level condition {occ 720 derived, hour, 2}',
-    JSON.stringify(migrated?.condition) === JSON.stringify({ occValue: 720, timeFormat: 'hour', time: 2 }),
+    'migrated level condition: 2hr over a 30min base = 4 base repeats',
+    JSON.stringify(migrated?.condition) === JSON.stringify({ occValue: 4, timeFormat: 'hour', time: 2 }),
     migrated?.condition,
   )
   check('migrated base contacts = L1 (Vijay)', velPost?.body.selectedContacts?.[0]?._id === 'c2', velPost?.body.selectedContacts)
