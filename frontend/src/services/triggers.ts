@@ -16,7 +16,7 @@ import {
   type SensorAlertEntry,
 } from './alertConfig'
 import { contactByKey, type Contact, type ContactMobile } from './contacts'
-import { escalationTiming, sanitizeMatrixTextEnabled } from './appSettings'
+import { escalationTiming, sanitizeTriggerTextEnabled } from './appSettings'
 
 /**
  * Trigger-engine documents (custom endpoints, not in the MCP registry):
@@ -48,17 +48,36 @@ export const N_TYPE = { once: 'borderCross', always: 'alwaysAlert' } as const
 export type NType = (typeof N_TYPE)[keyof typeof N_TYPE]
 
 /** Bump when the payload mapping changes → forces a re-sync for all. */
-export const TRIGGER_BUILDER_VERSION = 14
+export const TRIGGER_BUILDER_VERSION = 15
 
 /**
- * escalationMatrix title/message/description: replace the em dash (and en
- * dash) with an ASCII hyphen. The engine rejects U+2014 in matrix strings
- * and accepts everything else this app writes, so this is the whole
- * transform. Gated by the `sanitizeMatrixText` setting.
+ * Outgoing trigger text: replace the em dash (and en dash) with an ASCII
+ * hyphen. Applied to the title/message/description of the base and of every
+ * escalation entry — the engine rejects U+2014 in them as "Invalid data".
+ * Gated by the `sanitizeTriggerText` setting.
  */
-export function sanitizeMatrixText(text: string): string {
-  if (!sanitizeMatrixTextEnabled()) return text
+export function sanitizeTriggerText(text: string): string {
+  if (!sanitizeTriggerTextEnabled()) return text
   return text.replace(/[—–]/g, '-')
+}
+
+/**
+ * Unit as it may appear in trigger title/message text. The engine rejects
+ * "/", "²" and "°" there, so units carrying them get an engine-safe
+ * spelling; dB and other plain units pass through. deviceData.unit keeps
+ * the real unit — only composed text uses this.
+ */
+const UNIT_TEXT: Record<string, string> = {
+  'mm/s': 'mm-s',
+  'm/s²': 'm-s2',
+  '°C': 'degree celsius',
+}
+
+export function engineUnitLabel(unit: string): string {
+  if (!sanitizeTriggerTextEnabled()) return unit
+  const mapped = UNIT_TEXT[unit]
+  if (mapped) return mapped
+  return unit.replace(/\//g, '-').replace(/²/g, '2').replace(/³/g, '3').replace(/°/g, 'deg ').trim()
 }
 
 /** 1 → "1st", 2 → "2nd", 3 → "3rd", 4 → "4th"… (escalation email titles). */
@@ -227,7 +246,10 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
         (s) => s.sensorId === id && (s.sensorName || `${sensorConfig.label} ${id}`) === channelName,
       ),
   )
-  const title = `${channelName} (${severityLabel}) [${row.devID}${siblingSameName ? ` ${channel}` : ''}]`
+  const title = sanitizeTriggerText(
+    `${channelName} (${severityLabel}) [${row.devID}${siblingSameName ? ` ${channel}` : ''}]`,
+  )
+  const unitText = engineUnitLabel(unit)
 
   const base = resolveRecipients(entry.base?.recipients ?? [], contacts, entry.channels)
   for (const email of base.missing) {
@@ -250,8 +272,12 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
     ? durationFor(entry.base, severity)
     : { occValue: occFromDuration(DEFAULT_BASE_TIME, DEFAULT_BASE_TIME_FORMAT), time: DEFAULT_BASE_TIME, timeFormat: DEFAULT_BASE_TIME_FORMAT }
   const baseDuration = durationLabel(baseCondition)
-  const message = `${channelName} crossed the ${severityWord} limit of ${limit} ${unit} — above for more than ${baseDuration}`
-  const description = `${channelName} above the ${severityWord} limit for more than ${baseDuration}. Auto-managed by CBM Trigger Management (${row.devID}/${channel}/${severity}) — do not edit manually.`
+  const message = sanitizeTriggerText(
+    `${channelName} crossed the ${severityWord} limit of ${limit} ${unitText} — above for more than ${baseDuration}`,
+  )
+  const description = sanitizeTriggerText(
+    `${channelName} above the ${severityWord} limit for more than ${baseDuration}. Auto-managed by CBM Trigger Management (${row.devID}/${channel}/${severity}) — do not edit manually.`,
+  )
 
   const escalationMatrix: TriggerEscalationEntry[] = []
   for (const level of entry.escalations.filter(isConfiguredLevel)) {
@@ -284,11 +310,11 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
     escalationMatrix.push({
       level: levelNumber,
       // Escalation email subject: "ALERT: {title} {ordinal} Escalation".
-      title: sanitizeMatrixText(`${title} ${ordinal(levelNumber)} Escalation`),
-      message: sanitizeMatrixText(
-        `${channelName} still above the ${severityWord} limit of ${limit} ${unit} — for more than ${levelDuration}`,
+      title: sanitizeTriggerText(`${title} ${ordinal(levelNumber)} Escalation`),
+      message: sanitizeTriggerText(
+        `${channelName} still above the ${severityWord} limit of ${limit} ${unitText} — for more than ${levelDuration}`,
       ),
-      description: sanitizeMatrixText(
+      description: sanitizeTriggerText(
         `${channelName} above the ${severityWord} limit for more than ${levelDuration} — escalation ${levelNumber}. Auto-managed by CBM Trigger Management (${row.devID}/${channel}/${severity}) — do not edit manually.`,
       ),
       messageType: 'createMessage',

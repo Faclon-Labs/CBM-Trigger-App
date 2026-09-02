@@ -44,24 +44,27 @@ rest of the document is preserved.
 | Read / toggle | `GET /account/notifexp/{id}` | **Non-idempotent**: FLIPS `state` and echoes the full doc. `setTriggerState` re-flips when needed. A deleted id answers 200 + `success:false`. |
 | Delete | `DELETE /account/notifexp/{id}` | Already-deleted ids can answer 500 — verified with a GET before rethrowing. |
 
-### escalationMatrix strings reject the EM DASH — and only that (bisected 2026-08-31)
+### Trigger text character rules (title/message of base AND escalation)
 
-The engine refuses `escalationMatrix` title/message/description containing the
-non-ASCII em dash `—` (U+2014) with a bare "Invalid data". **Parens, brackets,
-`/` and `:` are all accepted** — the user bisected this character by character
-on the platform's own trigger page. Top-level fields accept everything.
+The engine rejects certain characters in trigger TITLE and MESSAGE — on the
+top-level fields and on every escalationMatrix entry — with a bare "Invalid
+data". Known-rejected: the em dash `—` (U+2014), `/`, `²`, `°`. Parentheses
+and brackets are accepted (titles like `Noise (Critical) [FLVM_A2205]` pass),
+and the description field is lenient.
 
-History, because it was misread twice: the 2026-08-18 cURL probes
-over-generalised the rejection into a full `[A-Za-z0-9 .,_-]` whitelist; on
-2026-08-27 it was believed lifted and sanitization was switched off; on
-2026-08-31 escalation creates failed again, a working platform-UI payload was
-diffed against the app's, and the bisect isolated the dash. Only policies WITH
-an escalation failed — matrix-less triggers synced fine, which made it look
-sensor-specific (D136).
+The practical consequence is the UNITS, since they appear in messages:
 
-Now the `sanitizeMatrixText` SETTING (`services/appSettings.ts`), default ON,
-maps `—`/`–` → `-` and nothing else. So the matrix keeps `Noise (Critical)
-[FLVM_A2205] 1st Escalation` and `mm/s`; only the dash becomes a hyphen.
+| unit | sent in text as |
+| --- | --- |
+| mm/s | mm-s |
+| m/s² | m-s2 |
+| °C | degree celsius |
+| dB | dB (unchanged) |
+
+`engineUnitLabel()` + `sanitizeTriggerText()` in `services/triggers.ts` apply
+this (em/en dash → `-`; unit map with a generic fallback for unknown units).
+`deviceData[0].unit` keeps the real unit — only composed text is transformed.
+Gated by the `sanitizeTriggerText` setting (default on).
 
 ### Escalation timing = COUNT OF BASE REPEATS (product-confirmed 2026-08-31)
 

@@ -208,13 +208,13 @@ const browser = await chromium.launch()
 {
   const { page, writes } = await openPage(browser, {
     alertConfig: configWith([{ time: 2, timeFormat: 'hour', recipients }]),
-    settings: { sanitizeMatrixText: false },
+    settings: { sanitizeTriggerText: false },
   })
   await page.locator('.sync-status-button').click()
   await page.waitForTimeout(3000)
   const m = writes.find((w) => w.body?.escalationMatrix?.length)?.body?.escalationMatrix?.[0]
   check(
-    'sanitizeMatrixText off: parens and em-dash reach the matrix again',
+    'sanitizeTriggerText off: parens and em-dash reach the matrix again',
     m?.title?.includes('(') === true && m?.message?.includes('—') === true,
     JSON.stringify(m?.title),
   )

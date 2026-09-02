@@ -65,7 +65,7 @@ const browser = await chromium.launch()
     check('base occValue derived 180 (30min / 10s)', b.occValue === 180, b.occValue)
     check(
       'message: no devName, no bracket, has duration',
-      b.message === 'Velocity crossed the warning limit of 4.5 mm/s — above for more than 30 minutes',
+      b.message === 'Velocity crossed the warning limit of 4.5 mm-s - above for more than 30 minutes',
       b.message,
     )
     check('scope carries last value', b.scope?.FLVM_A1810_D35 === '3.2', b.scope)
@@ -143,16 +143,16 @@ const browser = await chromium.launch()
   )
   // The engine refuses ONLY the em dash in matrix strings (user-bisected
   // 2026-08-31 — parens, brackets and "/" are fine). So the title keeps its
-  // full trigger form, the unit stays "mm/s", and just "—" becomes "-".
+  // full trigger form; the unit is engine-safe ("mm-s") and "—" becomes "-".
   check(
     'matrix title keeps parens and brackets',
     matrix?.[0]?.title === 'Velocity (Warning) [FLVM_A1810] 1st Escalation',
     matrix?.[0]?.title,
   )
   check(
-    'matrix message keeps "mm/s" but swaps the em dash for a hyphen',
+    'matrix message uses the engine-safe unit and hyphen',
     matrix?.[0]?.message ===
-      'Velocity still above the warning limit of 4.5 mm/s - for more than 60 minutes',
+      'Velocity still above the warning limit of 4.5 mm-s - for more than 60 minutes',
     matrix?.[0]?.message,
   )
   check(

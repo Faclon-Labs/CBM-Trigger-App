@@ -22,17 +22,19 @@ export interface AppSettings {
   /** Datapoint interval in seconds (10 or 30 in practice). */
   pollIntervalSeconds: number
   /**
-   * Replace the em dash in escalationMatrix strings with an ASCII hyphen —
-   * the engine rejects U+2014 there. Leave on unless the engine is known to
-   * accept it.
+   * Make outgoing trigger text engine-safe: em dashes become ASCII hyphens
+   * and units lose their special characters (mm/s → mm-s, m/s² → m-s2,
+   * °C → degree celsius) in the title/message of the base and every
+   * escalation — the engine rejects those characters as "Invalid data".
+   * Leave on unless the engine is known to accept them.
    */
-  sanitizeMatrixText: boolean
+  sanitizeTriggerText: boolean
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   escalationTiming: 'baseRepeats',
   pollIntervalSeconds: 10,
-  sanitizeMatrixText: true,
+  sanitizeTriggerText: true,
 }
 
 let settings: AppSettings = { ...DEFAULT_APP_SETTINGS }
@@ -51,8 +53,8 @@ export function escalationTiming(): EscalationTimingMode {
   return settings.escalationTiming
 }
 
-export function sanitizeMatrixTextEnabled(): boolean {
-  return settings.sanitizeMatrixText
+export function sanitizeTriggerTextEnabled(): boolean {
+  return settings.sanitizeTriggerText
 }
 
 /** Replace any subset of the settings; returns the result. */
@@ -67,7 +69,7 @@ export function resetAppSettings(): void {
 
 /** Identity of the payload-affecting settings, for the trigger sync hash. */
 export function settingsFingerprint(): string {
-  return `${settings.escalationTiming}:${pollIntervalSeconds()}:${settings.sanitizeMatrixText}`
+  return `${settings.escalationTiming}:${pollIntervalSeconds()}:${settings.sanitizeTriggerText}`
 }
 
 /** Poll rate for editor hints: "10s", "30s". */
