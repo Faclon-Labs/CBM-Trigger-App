@@ -58,7 +58,6 @@ export interface CbmAssetConfig {
   /** devID prefix identifying asset (master) entries in findUserDevices. */
   assetDevIDPrefix: string
   /** Metadata parameter/property key holding area value(s). */
-  areaParamKey: string
 }
 
 export interface CbmAssetTypeRule {
@@ -125,7 +124,6 @@ export const CBM_CONFIG: CbmConfig = {
   assets: {
     masterAssetId: 'ST65_ASSET',
     assetDevIDPrefix: 'FLVA_',
-    areaParamKey: 'Filter 1',
   },
   assetTypeRules: [
     { type: 'Electrical', keywords: ['motor'] },

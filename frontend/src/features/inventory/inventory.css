@@ -488,6 +488,22 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
   overflow: hidden;
 }
 
+/* The SDK stamps an inline width on the portaled menu equal to its pill
+   trigger (~180px), which hard-cuts long option names ("COMBINED PUMP
+   HOUSE…"). Size the menu to its CONTENT instead: never narrower than the
+   pill, capped so it cannot run off-screen — and if the cap ever bites,
+   ellipsize rather than cut. */
+.fds-select-input__popover {
+  width: max-content !important;
+  min-width: 160px;
+  max-width: min(340px, calc(100vw - 32px));
+}
+
+.fds-select-input__popover .fds-action-list-item__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Compact PILL rows: single tight padding layer (the SDK stacks item +
    wrapper paddings, which made rows ~48px tall) and a rounded hover/selected
    surface instead of edge-to-edge bars. */
@@ -1028,18 +1044,22 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
   position: absolute;
   top: 0;
   bottom: 0;
+  left: 0;
   width: 38%;
   border-radius: 999px;
   background: linear-gradient(90deg, var(--tone-accent), var(--tone-violet) 60%, var(--tone-accent));
   animation: page-loader-slide 1.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
+/* The bar is 38% of its track; translateX percentages are relative to the
+   ELEMENT, so -105%..276% of itself sweeps -40%..105% of the track — same
+   motion as before, but compositor-only (no layout per frame). */
 @keyframes page-loader-slide {
   0% {
-    left: -40%;
+    transform: translateX(-105%);
   }
   100% {
-    left: 105%;
+    transform: translateX(276%);
   }
 }
 
@@ -1068,18 +1088,23 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
   overflow: hidden;
 }
 
+/* Full-width fill scaled by progress: transform, not width, so the
+   per-operation ticks of a long sync never invalidate layout. */
 .sync-progress-fill {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
+  inset: 0;
   border-radius: 999px;
   background: linear-gradient(90deg, var(--tone-accent), color-mix(in srgb, var(--tone-accent) 55%, #fff));
-  transition: width 240ms ease;
+  transform-origin: left;
+  transform: scaleX(0);
+  transition: transform 240ms ease;
 }
 
 .sync-progress-track.is-indeterminate .sync-progress-fill {
+  right: auto;
   width: 38%;
+  transform: none;
+  transition: none;
   animation: page-loader-slide 1.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 

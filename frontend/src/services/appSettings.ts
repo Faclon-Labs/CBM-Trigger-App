@@ -1,9 +1,8 @@
 /**
- * Account-level settings that shape every trigger payload. The defaults are
- * the current behaviour; a settings panel will expose them later and this
- * module is the single seam it writes to. Because any change alters every
- * payload, `settingsFingerprint()` is folded into the sync hash so that
- * flipping a value re-syncs all live triggers.
+ * App settings, session-scoped: a settings surface may expose them later and
+ * this module is the single seam it would write to. Payload-affecting values
+ * are folded into the sync hash via `settingsFingerprint()` so a change
+ * re-syncs all live triggers.
  */
 
 /**

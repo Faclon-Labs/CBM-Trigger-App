@@ -16,7 +16,7 @@ import {
 import type { DeviceInventoryRow } from './cbmParser'
 import { contactByKey, type Contact } from './contacts'
 import { escalationTiming, settingsFingerprint } from './appSettings'
-import { resolveCategoryId, resolveEventCategoryIds } from './eventCategories'
+import { ensureEventCategories, resolveCategoryId, resolveEventCategoryIds } from './eventCategories'
 import {
   buildTriggerPayload,
   createTrigger,
@@ -557,8 +557,16 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
   const { rows, contacts } = context
   const config = configBridge.getLatestConfig()
 
-  const categories = await resolveEventCategoryIds()
+  // A sync run is allowed to write, so missing ENMS categories are created
+  // here (never in the read-only pending detection).
+  const categoryWarnings: string[] = []
+  const categories = await ensureEventCategories(
+    config,
+    await resolveEventCategoryIds(),
+    categoryWarnings,
+  )
   const { ops, warnings } = computeSyncOps(config, rows, contacts, categories)
+  warnings.unshift(...categoryWarnings)
 
   if (ops.length === 0) {
     return { warnings, failedOps: 0 }

@@ -74,7 +74,7 @@ function TriggerSyncStatus({ onRetry }: { onRetry: () => void }) {
         <span className={`sync-progress-track${pct == null ? ' is-indeterminate' : ''}`}>
           <span
             className="sync-progress-fill"
-            style={pct == null ? undefined : { width: `${pct}%` }}
+            style={pct == null ? undefined : { transform: `scaleX(${pct / 100})` }}
           />
         </span>
       </div>

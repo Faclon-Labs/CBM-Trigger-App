@@ -19,10 +19,12 @@ an `organisation` header; base URL and organisation come from `.env`
 | `findUserDevices` — CBM devices + inlined `properties` (limits, area) | `POST /account/devices/` | `services/devices.ts` |
 | Asset → child device map | `GET /account/map/cimconAssetsMap/getChildrenDevices/{assetId}` | `services/assets.ts` |
 | `getAllEventCategory` — ENMS categories resolved to `eventTags` | `GET /account/event` | `services/eventCategories.ts` |
+| `createEventCategory` — missing categories auto-created at sync (name = "<Sensor> <Warning\|Critical>", warning `#D97008`, critical `#E34935`, icon `warning`/outlined/circle, `uid` = epoch ms) | `POST /account/event` | `services/eventCategories.ts` |
 | `getLastDPsofDevicesAndSensorCalibrated` — last reading per device+sensor (trigger `scope`); chunked at 100 pairs | `POST /account/deviceData/getLastDPsofDevicesAndSensorProcessed` | `services/triggerSync.ts` |
 | Account contacts (recipient picker + trigger `selectedContacts`) | `GET /account/contact` | `services/contacts.ts` |
 | ↳ contacts carry `emails[]` AND `mobiles[]`; a contact with only a number is kept and keyed by `_id` (see delivery channel below) | | |
 | Contact groups (merged into contacts so group-only members resolve) | `POST /account/groupContact/fetch` | `services/contactGroups.ts` |
+| Areas: read from the first asset "Filter N" property (1→2→3) with ≥2 distinct values — a single common name or empty filter is skipped; chosen once per load in `selectAreaFilterKey` | (asset list metadata) | `services/assets.ts` |
 
 ## Alert config persistence (configType `AISDK`, key `config.cbmAlerts`)
 

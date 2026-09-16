@@ -1,11 +1,15 @@
 import { api } from './iosense/api'
+import { CBM_LEVELS, eventCategoryNames, type CbmLevel, type CbmSensorKey } from '../config/cbm'
+import { isConfiguredBase, type CbmAlertConfig } from './alertConfig'
 
 /**
  * ENMS event categories, used as trigger eventTags. Category ids differ per
  * account while the NAMES are fixed ("Velocity Warning", "Aceleration
- * Critical", …), so ids are resolved at runtime by exact name.
+ * Critical", …), so ids are resolved at runtime by exact name — and created
+ * on the account when missing, so a fresh account needs no manual ENMS setup.
  *
- * functionID: getAllEventCategory (GET /account/event).
+ * functionIDs: getAllEventCategory (GET /account/event),
+ * createEventCategory (POST /account/event).
  */
 interface EventCategory {
   _id: string
@@ -69,4 +73,79 @@ export function resolveEventCategoryIds(): Promise<Map<string, string>> {
       })
   }
   return inFlight
+}
+
+/** Drop the session cache so the next resolve refetches from the account. */
+export function invalidateEventCategories(): void {
+  cache = null
+}
+
+/** Category tile colors per severity (ENMS convention). */
+const SEVERITY_COLORS: Record<CbmLevel, string> = {
+  warning: '#D97008',
+  critical: '#E34935',
+}
+
+const CATEGORY_IMG =
+  'https://icons-gallery.s3.ap-south-1.amazonaws.com/IOLens/ENMS-1788432893690.png'
+
+/** uid must be unique per category; Date.now() alone can collide in a loop. */
+let uidSequence = 0
+
+async function createEventCategory(name: string, severity: CbmLevel): Promise<void> {
+  const response = await api.post<{ success: boolean }>('/account/event', {
+    name,
+    description: name,
+    color: SEVERITY_COLORS[severity],
+    icon: 'warning',
+    iconType: 'outlined',
+    img: CATEGORY_IMG,
+    shape: 'circle',
+    uid: Date.now() + uidSequence++,
+  })
+  if (!response.success) {
+    throw new Error('createEventCategory returned success: false')
+  }
+}
+
+/**
+ * Create every category the config's policies need but the account lacks,
+ * then return a map that includes the new ids. Only sensors with a
+ * configured base are considered (the same gate as the desired-trigger
+ * computation). A failed create warns and leaves that trigger untagged —
+ * it does not block the sync.
+ */
+export async function ensureEventCategories(
+  config: CbmAlertConfig,
+  categories: Map<string, string>,
+  warnings: string[],
+): Promise<Map<string, string>> {
+  const missing = new Map<string, CbmLevel>()
+  for (const sensors of Object.values(config.devices)) {
+    for (const [sensor, entry] of Object.entries(sensors)) {
+      if (!entry || !isConfiguredBase(entry.base)) continue
+      for (const severity of CBM_LEVELS) {
+        const names = eventCategoryNames(sensor as CbmSensorKey, severity)
+        if (resolveCategoryId(categories, names) == null) {
+          missing.set(names[0], severity)
+        }
+      }
+    }
+  }
+  if (missing.size === 0) return categories
+
+  let created = false
+  for (const [name, severity] of missing) {
+    try {
+      await createEventCategory(name, severity)
+      created = true
+    } catch (cause) {
+      warnings.push(
+        `Could not create event category "${name}": ${cause instanceof Error ? cause.message : String(cause)} — its triggers are created without an event tag`,
+      )
+    }
+  }
+  if (!created) return categories
+  invalidateEventCategories()
+  return resolveEventCategoryIds()
 }

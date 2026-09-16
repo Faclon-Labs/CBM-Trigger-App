@@ -5,7 +5,8 @@ import { findDevices, type RawDevice } from './devices'
 /**
  * CBM assets: master entries (devID prefix FLVA_*, plus the configured
  * master asset) whose list-response metadata carries the area mapping
- * ("Filter 1") and whose children are the monitored devices.
+ * (the "Filter N" property chosen in Settings) and whose children are the
+ * monitored devices.
  *
  * Asset → children linkage uses a custom platform endpoint (not in the MCP
  * function registry), batched:
@@ -16,7 +17,7 @@ import { findDevices, type RawDevice } from './devices'
 export interface CbmAsset {
   assetId: string
   assetName: string
-  /** Area value(s) parsed from the asset's "Filter 1" metadata. */
+  /** Area value(s) parsed from the asset's configured "Filter N" metadata. */
   areas: string[]
   childDeviceIds: string[]
 }
@@ -83,17 +84,20 @@ export async function fetchChildrenDevicesForAssets(
   return result
 }
 
+/** Area sources, in preference order — see selectAreaFilterKey. */
+const AREA_FILTER_KEYS = ['Filter 1', 'Filter 2', 'Filter 3'] as const
+
 /**
- * Extract area value(s) from an asset's metadata under the configured key
- * ("Filter 1"). Tolerant to placement (properties[] or params). Works on the
- * list-response object directly — properties are inlined there.
+ * Extract area value(s) from an asset's metadata under one filter key.
+ * Tolerant to placement (properties[] or params). Works on the list-response
+ * object directly — properties are inlined there.
  *
- * Each "Filter 1" entry is ONE area, verbatim: real area names contain commas
- * ("UNIT-1,2,3&4 (Common)"), so splitting on them shattered one area into
- * several bogus ones. An asset with several areas repeats the key instead.
+ * Each entry under the key is ONE area, verbatim: real area names contain
+ * commas ("UNIT-1,2,3&4 (Common)"), so splitting on them shattered one area
+ * into several bogus ones. An asset with several areas repeats the key.
  */
-export function parseAssetAreas(asset: RawDevice): string[] {
-  const key = CBM_CONFIG.assets.areaParamKey.toLowerCase()
+export function parseAssetAreas(asset: RawDevice, filterKey: string): string[] {
+  const key = filterKey.toLowerCase()
   const values: string[] = []
 
   for (const prop of asset.properties ?? []) {
@@ -112,15 +116,34 @@ export function parseAssetAreas(asset: RawDevice): string[] {
   return [...new Set(values.map((v) => v.trim()).filter(Boolean))]
 }
 
+/**
+ * Pick which "Filter N" property the Area column reads, once per load and
+ * globally across all assets: a filter whose values collapse to ONE common
+ * name (an account-wide tag) — or to nothing — cannot distinguish areas, so
+ * it is skipped for the next one. The first key with at least two distinct
+ * values wins. If none qualifies, the first key with any value at all is
+ * used so the column shows that common name rather than "Unknown".
+ */
+export function selectAreaFilterKey(assetDevices: RawDevice[]): string {
+  let firstWithAnyValue: string | null = null
+  for (const key of AREA_FILTER_KEYS) {
+    const distinct = new Set(assetDevices.flatMap((asset) => parseAssetAreas(asset, key)))
+    if (distinct.size >= 2) return key
+    if (distinct.size === 1 && firstWithAnyValue == null) firstWithAnyValue = key
+  }
+  return firstWithAnyValue ?? AREA_FILTER_KEYS[0]
+}
+
 /** Assemble CbmAssets from list-response objects + the children map. */
 export function buildAssets(
   assetDevices: RawDevice[],
   childrenByAsset: Map<string, string[]>,
 ): CbmAsset[] {
+  const filterKey = selectAreaFilterKey(assetDevices)
   return assetDevices.map((asset) => ({
     assetId: asset.devID,
     assetName: asset.devName,
-    areas: parseAssetAreas(asset),
+    areas: parseAssetAreas(asset, filterKey),
     childDeviceIds: childrenByAsset.get(asset.devID) ?? [],
   }))
 }

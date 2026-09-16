@@ -36,6 +36,10 @@ export const ASSET_PROPERTIES = [
   { propertyName: 'Filter 1', propertyValue: 'Boiler' },
   { propertyName: 'Filter 1', propertyValue: 'Press Shop' },
   { propertyName: 'Filter 1', propertyValue: 'CCPH' },
+  // Alternative area sources — read only when Settings picks that key.
+  { propertyName: 'Filter 2', propertyValue: 'Zone North' },
+  { propertyName: 'Filter 2', propertyValue: 'Zone South' },
+  { propertyName: 'Filter 3', propertyValue: 'Plant X' },
 ]
 
 export const makeDevice = (devID, devName, properties = DEVICE_PROPERTIES) =>
@@ -113,11 +117,11 @@ export const CONTACT_GROUPS = [
   },
 ]
 
-function devicesResponseFor(request, children) {
+function devicesResponseFor(request, children, assets) {
   const search = request.postDataJSON()?.search?.devID ?? []
   const wantsAssets = search.some((s) => s.includes('FLVA_') || s.includes('ST65_ASSET'))
   if (wantsAssets && !search.some((s) => s.startsWith('FLVM_'))) {
-    return listResponse(ASSETS)
+    return listResponse(assets)
   }
   // Partial-match OR on the requested ids, like the real platform — chunked
   // requests must not receive the whole account's devices back.
@@ -169,11 +173,21 @@ export async function stubPlatform(
      *  simulates the platform 500ing on already-deleted triggers. */
     notifexpDelete500 = false,
     contactGroups = null,
+    /** Override the ASSET metadata properties (area filter sources). */
+    assetProperties = null,
+    /** Override the account's ENMS categories; [] = fresh account. */
+    eventCategories = null,
     extraChildren = [],
     engine = createEngine(),
   } = {},
 ) {
   const children = [...CHILDREN, ...extraChildren]
+  const assets = assetProperties
+    ? [
+        device('ST65_ASSET', 'ST-65 Vibration Asset', assetProperties),
+        device('FLVA_A1106', 'Asset A1106', assetProperties),
+      ]
+    : ASSETS
   const counters = {
     devices: 0,
     children: 0,
@@ -183,6 +197,8 @@ export async function stubPlatform(
     notifexpMaxInFlight: 0,
     events: 0,
     lastDPs: 0,
+    /** Bodies POSTed to /account/event (category auto-creation). */
+    eventCreates: [],
   }
   /** Live trigger titles by id (duplicate-title simulation). */
   const { liveTitles, liveStates, liveDocs } = engine
@@ -215,7 +231,7 @@ export async function stubPlatform(
     counters.devices++
     r.fulfill({
       contentType: 'application/json',
-      body: JSON.stringify(devicesResponseFor(r.request(), children)),
+      body: JSON.stringify(devicesResponseFor(r.request(), children, assets)),
     })
   })
   // The per-device metadata endpoint is REMOVED from the app — any call to
@@ -364,11 +380,23 @@ export async function stubPlatform(
       body: JSON.stringify({ success: true, data: contactGroups ?? CONTACT_GROUPS }),
     }),
   )
+  const liveEventCategories = [...(eventCategories ?? EVENT_CATEGORIES)]
   await page.route('**/iosense-api/account/event', (r) => {
+    if (r.request().method() === 'POST') {
+      const body = r.request().postDataJSON()
+      counters.eventCreates.push(body)
+      const created = { _id: `ev-created-${counters.eventCreates.length}`, name: body?.name }
+      liveEventCategories.push(created)
+      r.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: created }),
+      })
+      return
+    }
     counters.events++
     r.fulfill({
       contentType: 'application/json',
-      body: JSON.stringify({ success: true, data: EVENT_CATEGORIES }),
+      body: JSON.stringify({ success: true, data: liveEventCategories }),
     })
   })
   await page.route('**/iosense-api/account/deviceData/getLastDPsofDevicesAndSensorProcessed', (r) => {

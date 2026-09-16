@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "src/features/inventory/inventory.css"
+        ],
+        "createdAt": "2026-09-16T13:36:46.181Z",
+        "reason": "assistant triage: intentional accent rails from the user-approved 2026-08-07 mockup-parity design (page-header left rail, KPI top tone rail); shipped and reviewed in screenshots for weeks"
+      }
+    ]
+  }
+}
