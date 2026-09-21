@@ -4,10 +4,10 @@ import {
   channelFor,
   durationFor,
   escalationRepeatCount,
+  recipientInSeverity,
   isConfiguredBase,
   occFromDuration,
   isConfiguredLevel,
-  type AlertChannel,
   type CbmAlertConfig,
   type SensorAlertEntry,
   type TriggerRef,
@@ -190,12 +190,17 @@ function djb2(text: string): string {
 function sortedResolvedEmails(
   recipients: string[],
   contacts: Contact[],
-  channels?: Record<string, AlertChannel>,
+  entry: Pick<SensorAlertEntry, 'channels' | 'severities'>,
+  severity: CbmLevel,
 ): string[] {
   return recipients
     .flatMap((key) => {
+      // Out-of-scope recipients are not on this severity's trigger, so they
+      // must not be in its fingerprint either — otherwise a scope flip would
+      // re-sync a trigger whose document did not change.
+      if (!recipientInSeverity(key, entry.severities, severity)) return []
       const contact = contactByKey(contacts, key)
-      return contact ? [`${key.toLowerCase()}:${channelFor(key, channels, contact)}`] : []
+      return contact ? [`${key.toLowerCase()}:${channelFor(key, entry.channels, contact)}`] : []
     })
     .sort()
 }
@@ -237,7 +242,7 @@ function slotHash(
           )
         : null,
       alertTypeFor(entry.base, severity),
-      sortedResolvedEmails(entry.base?.recipients ?? [], contacts, entry.channels),
+      sortedResolvedEmails(entry.base?.recipients ?? [], contacts, entry, severity),
       entry.escalations
         .filter(isConfiguredLevel)
         .map((level) => {
@@ -250,7 +255,7 @@ function slotHash(
               : condition.occValue,
             condition.time,
             condition.timeFormat,
-            sortedResolvedEmails(level.recipients, contacts, entry.channels),
+            sortedResolvedEmails(level.recipients, contacts, entry, severity),
           ]
         }),
       categoryId ?? '',
@@ -309,6 +314,13 @@ export function computeDesiredTriggers(
           // rule as features/inventory/validation.effectiveThresholds).
           const limit = entry.thresholdOverride?.[severity] ?? row.thresholds[sensor][severity]
           if (limit == null || !Number.isFinite(limit)) continue
+          // Every base recipient scoped to the other severity: this
+          // severity's trigger is intentionally not desired (an existing one
+          // gets deleted by the normal diff). Not a warning — recipients DO
+          // resolve, they just all chose the other side.
+          if (!resolvedBase.some((key) => recipientInSeverity(key, entry.severities, severity))) {
+            continue
+          }
           // Tolerant match: exact name, alias spellings, then case-insensitive.
           const categoryId = resolveCategoryId(categories, eventCategoryNames(sensor, severity))
           desired.push({

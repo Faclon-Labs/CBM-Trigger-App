@@ -120,7 +120,10 @@
   display: flex;
   flex-direction: column;
   gap: var(--spacing-16, 16px);
-  padding: var(--spacing-12, 12px) 0 var(--spacing-16, 16px);
+  /* NO bottom padding: the table docks at exactly the outer scroller's max,
+     so any space below it becomes overshoot that scrolls the filter card's
+     top edge out of view. (The old sticky nav used to hide that slice.) */
+  padding: var(--spacing-12, 12px) 0 0;
 }
 
 /* Header band: accent rail on the left, actions floated on a raised chip. */
@@ -303,10 +306,10 @@
 .table-card {
   background: transparent;
   padding: 0;
-  /* Viewport minus the sticky top-nav bar; rows scroll inside. dvh mirrors
-     .app-shell so the docked table agrees with the scroller on mobile. */
-  height: calc(100vh - 56px);
-  height: calc(100dvh - 56px);
+  /* Full viewport: the top nav scrolls away with the page, so the docked
+     table owns the whole screen. dvh mirrors .app-shell for mobile. */
+  height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
 }
@@ -1589,6 +1592,33 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
 .channel-btn:focus-visible {
   outline: 2px solid var(--border-accent-blue, #2563eb);
   outline-offset: 1px;
+}
+
+/* Severity scope pair: amber warning / red critical on-states, so it reads
+   differently from the blue channel pair beside it. */
+.channel-btn.severity-warning.is-on {
+  color: var(--tone-notice);
+  border-color: color-mix(in srgb, var(--tone-notice) 40%, transparent);
+}
+
+.channel-btn.severity-warning:not(.is-on):hover {
+  color: var(--tone-notice);
+  background: color-mix(in srgb, var(--tone-notice) 8%, transparent);
+}
+
+.channel-btn.severity-critical.is-on {
+  color: var(--tone-negative);
+  border-color: color-mix(in srgb, var(--tone-negative) 40%, transparent);
+}
+
+.channel-btn.severity-critical:not(.is-on):hover {
+  color: var(--tone-negative);
+  background: color-mix(in srgb, var(--tone-negative) 8%, transparent);
+}
+
+/* Two picker pairs share the row; halve the gap between them. */
+.channel-picker + .channel-picker {
+  margin-left: var(--spacing-4, 4px);
 }
 
 /* Inherited from an earlier slot: shown so the user knows WHICH channel is

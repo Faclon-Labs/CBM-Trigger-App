@@ -2,7 +2,12 @@ import { useState } from 'react'
 import { Plus } from 'lucide-react'
 import { Switch } from '@faclon-labs/design-sdk/Switch'
 import { lockedChannelKeys } from '../../services/alertConfig'
-import type { AlertChannel, BaseNotification, EscalationLevel } from '../../services/alertConfig'
+import type {
+  AlertChannel,
+  AlertSeverityScope,
+  BaseNotification,
+  EscalationLevel,
+} from '../../services/alertConfig'
 import { contactNameByKey, type Contact } from '../../services/contacts'
 import { AlertTypeBadge, RecipientGlyph, SlotDuration } from './SlotDuration'
 import type { DeviceGroup, GroupSlot } from './groupedView'
@@ -21,6 +26,7 @@ interface GroupedTableProps {
     target: 'base' | number,
     value: BaseNotification | EscalationLevel | null,
     channels?: Record<string, AlertChannel>,
+    severities?: Record<string, AlertSeverityScope>,
   ) => void
   onToggleGroup: (group: DeviceGroup, enabled: boolean) => void
 }
@@ -60,6 +66,7 @@ export function GroupedTable({
       // A group write overwrites every member, so the first member's map is
       // the representative seed.
       channels: group.entries[0]?.channels,
+      severities: group.entries[0]?.severities,
       lockedKeys: lockedChannelKeys(group.entries[0], 'base'),
       group,
     })
@@ -75,6 +82,7 @@ export function GroupedTable({
       current: group.levels[level]?.value ?? null,
       bounds: groupBounds(group, level),
       channels: group.entries[0]?.channels,
+      severities: group.entries[0]?.severities,
       lockedKeys: lockedChannelKeys(group.entries[0], level),
       group,
     })
@@ -214,8 +222,8 @@ export function GroupedTable({
         target={baseTarget}
         contacts={contacts}
         onClose={() => setBaseTarget(null)}
-        onSave={(base, channels) => {
-          if (baseTarget) onPatchGroup(baseTarget.group, 'base', base, channels)
+        onSave={(base, channels, severities) => {
+          if (baseTarget) onPatchGroup(baseTarget.group, 'base', base, channels, severities)
           setBaseTarget(null)
         }}
         onRemove={() => {
@@ -228,8 +236,9 @@ export function GroupedTable({
         target={levelTarget}
         contacts={contacts}
         onClose={() => setLevelTarget(null)}
-        onSave={(escalation, channels) => {
-          if (levelTarget) onPatchGroup(levelTarget.group, levelTarget.level, escalation, channels)
+        onSave={(escalation, channels, severities) => {
+          if (levelTarget)
+            onPatchGroup(levelTarget.group, levelTarget.level, escalation, channels, severities)
           setLevelTarget(null)
         }}
         onRemove={() => {

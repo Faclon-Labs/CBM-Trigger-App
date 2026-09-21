@@ -62,15 +62,16 @@ check(
     headers[6] === 'Base Duration (min/hr)' &&
     headers[7] === 'Base Recipients' &&
     headers[8] === 'Recipient Channels' &&
-    headers[9] === '1st Escalation Duration (min/hr)' &&
-    headers[10] === '1st Escalation Recipients' &&
+    headers[9] === 'Recipient Severities' &&
+    headers[10] === '1st Escalation Duration (min/hr)' &&
+    headers[11] === '1st Escalation Recipients' &&
     !headers.includes('Base Occurrence Value'),
   JSON.stringify(headers),
 )
 check(
   'added-but-unconfigured column included',
-  headers[11] === '2nd Escalation Duration (min/hr)' && headers[12] === '2nd Escalation Recipients',
-  JSON.stringify(headers.slice(11)),
+  headers[12] === '2nd Escalation Duration (min/hr)' && headers[13] === '2nd Escalation Recipients',
+  JSON.stringify(headers.slice(12)),
 )
 // Header row + device column frozen so scrolling keeps the identity visible.
 const view = ws.views?.[0] ?? {}
@@ -102,7 +103,7 @@ const alertTypeUnlocked = ws.getRow(2).getCell(6).protection?.locked === false
 const baseUnlocked =
   ws.getRow(2).getCell(7).protection?.locked === false &&
   ws.getRow(2).getCell(8).protection?.locked === false
-const escalationUnlocked = ws.getRow(2).getCell(9).protection?.locked === false
+const escalationUnlocked = ws.getRow(2).getCell(11).protection?.locked === false
 check('identity/limit columns locked', identityLocked)
 check(
   'status + alert type + base + escalation columns editable',

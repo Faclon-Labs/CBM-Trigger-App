@@ -1,11 +1,17 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Mail, MessageSquare, Repeat, Repeat1, User, Users } from 'lucide-react'
+import { Mail, MessageSquare, OctagonAlert, Repeat, Repeat1, TriangleAlert, User, Users } from 'lucide-react'
 import { TextInput } from '@faclon-labs/design-sdk/TextInput'
 import { Tag } from '@faclon-labs/design-sdk/Tag'
 import { Checkbox } from '@faclon-labs/design-sdk/Checkbox'
 import { Switch } from '@faclon-labs/design-sdk/Switch'
 import { Tooltip } from '@faclon-labs/design-sdk/Tooltip'
-import { channelFor, type AlertChannel, type AlertType } from '../../services/alertConfig'
+import {
+  channelFor,
+  severityScopeFor,
+  type AlertChannel,
+  type AlertSeverityScope,
+  type AlertType,
+} from '../../services/alertConfig'
 import { contactNameByKey, recipientKey, type Contact } from '../../services/contacts'
 import { PillToggle } from './PillToggle'
 import { fetchContactGroups, type ContactGroup } from '../../services/contactGroups'
@@ -149,6 +155,67 @@ function ConditionHint({ field, mode }: { field: DurationDraft; mode: PolicyDraf
 
 /** Which addresses a contact actually has — drives which icons can appear. */
 const reachOf = (contact: Contact) => ({ email: contact.email, mobile: contact.mobile })
+
+/**
+ * Warning / Critical scope picker for one selected recipient: which
+ * severities alert this person. Same semantics as the channel pair — both
+ * may be on, the last lit icon cannot be turned off (it flips to the other
+ * severity instead), and the control is locked outside the owning slot.
+ * Amber/red on-states so severity reads differently from the blue channel
+ * icons at a glance.
+ */
+function SeverityPicker({
+  scope,
+  name,
+  locked,
+  onChange,
+}: {
+  scope: AlertSeverityScope
+  name: string
+  locked: boolean
+  onChange: (next: AlertSeverityScope) => void
+}) {
+  const warningOn = scope !== 'critical'
+  const criticalOn = scope !== 'warning'
+  const toggle = (which: 'warning' | 'critical') => {
+    const next =
+      which === 'warning'
+        ? warningOn
+          ? 'critical'
+          : criticalOn
+            ? 'both'
+            : 'warning'
+        : criticalOn
+          ? 'warning'
+          : warningOn
+            ? 'both'
+            : 'critical'
+    onChange(next)
+  }
+  const button = (which: 'warning' | 'critical', on: boolean, label: string, icon: ReactNode) => (
+    <button
+      type="button"
+      data-severity={which}
+      className={`channel-btn severity-${which}${on ? ' is-on' : ''}`}
+      aria-pressed={on}
+      aria-disabled={locked || undefined}
+      aria-label={`${label} alerts for ${name}`}
+      title={locked ? 'Severity is set where this recipient was first added' : `${label} alerts`}
+      onClick={(e) => {
+        e.stopPropagation()
+        if (!locked) toggle(which)
+      }}
+    >
+      {icon}
+    </button>
+  )
+  return (
+    <span className={`channel-picker${locked ? ' is-locked' : ''}`} data-severity="group">
+      {button('warning', warningOn, 'Warning', <TriangleAlert size={13} />)}
+      {button('critical', criticalOn, 'Critical', <OctagonAlert size={13} />)}
+    </span>
+  )
+}
 
 /**
  * Mail / SMS picker for one selected recipient. Independent toggles (a
@@ -390,9 +457,13 @@ export function EscalationEditor({ draft, contacts, lockedKeys }: EscalationEdit
                     key={contact.id}
                     className={`recipient-row${isSelected(contact) ? ' is-selected' : ''}`}
                     onClick={(e) => {
-                      // The checkbox and the channel buttons handle themselves;
-                      // only bare-row clicks toggle here.
-                      if ((e.target as HTMLElement).closest('input, label, [data-channel]')) return
+                      // The checkbox and the channel/severity buttons handle
+                      // themselves; only bare-row clicks toggle here.
+                      if (
+                        (e.target as HTMLElement).closest('input, label, [data-channel], [data-severity]')
+                      ) {
+                        return
+                      }
                       toggleContact(contact)
                     }}
                   >
@@ -410,12 +481,20 @@ export function EscalationEditor({ draft, contacts, lockedKeys }: EscalationEdit
                       <span className="recipient-row-email">{contact.email ?? contact.mobile}</span>
                     </span>
                     {isSelected(contact) && (
-                      <ChannelPicker
-                        contact={contact}
-                        channel={channelFor(recipientKey(contact), draft.channels, reachOf(contact))}
-                        locked={lockedKeys?.has(recipientKey(contact)) ?? false}
-                        onChange={(next) => draft.setChannel(recipientKey(contact), next)}
-                      />
+                      <>
+                        <ChannelPicker
+                          contact={contact}
+                          channel={channelFor(recipientKey(contact), draft.channels, reachOf(contact))}
+                          locked={lockedKeys?.has(recipientKey(contact)) ?? false}
+                          onChange={(next) => draft.setChannel(recipientKey(contact), next)}
+                        />
+                        <SeverityPicker
+                          name={contact.name}
+                          scope={severityScopeFor(recipientKey(contact), draft.severities)}
+                          locked={lockedKeys?.has(recipientKey(contact)) ?? false}
+                          onChange={(next) => draft.setSeverity(recipientKey(contact), next)}
+                        />
+                      </>
                     )}
                   </div>
                 ))}

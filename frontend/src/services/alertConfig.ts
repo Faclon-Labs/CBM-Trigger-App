@@ -83,6 +83,9 @@ export interface ThresholdOverride {
 /** How one recipient is notified. Absent from the map = unset, see channelFor. */
 export type AlertChannel = 'email' | 'sms' | 'both'
 
+/** Which severities one recipient is alerted for. Absent = both. */
+export type AlertSeverityScope = 'warning' | 'critical' | 'both'
+
 export interface SensorAlertEntry {
   /** enabled → alerts fire on breach; disabled → engine triggers deleted. */
   enabled: boolean
@@ -96,6 +99,13 @@ export interface SensorAlertEntry {
    * the recipient first appears (see channelOwnerSlot); locked elsewhere.
    */
   channels?: Record<string, AlertChannel>
+  /**
+   * Severity scope per recipient key — the same POLICY ownership as
+   * `channels`: one choice per person across the base and every level, set
+   * where they first appear, locked elsewhere. A recipient scoped to one
+   * severity is simply left out of the other severity's trigger.
+   */
+  severities?: Record<string, AlertSeverityScope>
   /**
    * Manual limits entered in-app; effective limit = override ?? device
    * metadata. Displayed with a dashed box to mark the manual source.
@@ -217,6 +227,24 @@ export function channelFor(
   // Neither survives the clamp (e.g. 'sms' asked of a contact with no
   // number): fall back to whatever the contact can actually be reached on.
   return reach.mobile != null ? 'sms' : 'email'
+}
+
+/** A recipient's severity scope for this policy; unset reads as both. */
+export function severityScopeFor(
+  key: string,
+  severities: Record<string, AlertSeverityScope> | undefined,
+): AlertSeverityScope {
+  return severities?.[key] ?? 'both'
+}
+
+/** Whether this recipient belongs on the given severity's trigger. */
+export function recipientInSeverity(
+  key: string,
+  severities: Record<string, AlertSeverityScope> | undefined,
+  severity: CbmLevel,
+): boolean {
+  const scope = severityScopeFor(key, severities)
+  return scope === 'both' || scope === severity
 }
 
 /**
@@ -393,6 +421,22 @@ function cleanChannels(
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     if (!inUse.has(key)) continue
     if (value === 'email' || value === 'sms' || value === 'both') clean[key] = value
+  }
+  return Object.keys(clean).length > 0 ? clean : undefined
+}
+
+/** Severity map, pruned exactly like cleanChannels. */
+function cleanSeverities(
+  raw: unknown,
+  base: BaseNotification | undefined,
+  escalations: EscalationLevel[],
+): Record<string, AlertSeverityScope> | undefined {
+  if (raw == null || typeof raw !== 'object') return undefined
+  const inUse = new Set([...(base?.recipients ?? []), ...escalations.flatMap((e) => e.recipients)])
+  const clean: Record<string, AlertSeverityScope> = {}
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!inUse.has(key)) continue
+    if (value === 'warning' || value === 'critical' || value === 'both') clean[key] = value
   }
   return Object.keys(clean).length > 0 ? clean : undefined
 }
@@ -581,11 +625,17 @@ function sanitizeAlertConfig(stored: unknown): CbmAlertConfig | null {
         base,
         escalations,
       )
+      const severities = cleanSeverities(
+        (entry as { severities?: unknown }).severities,
+        base,
+        escalations,
+      )
       cleanSensors[sensor as CbmSensorKey] = {
         enabled: Boolean((entry as { enabled?: unknown }).enabled),
         escalations,
         ...(base ? { base } : {}),
         ...(channels ? { channels } : {}),
+        ...(severities ? { severities } : {}),
         ...(thresholdOverride ? { thresholdOverride } : {}),
         ...(modifiedAt ? { lastModified: modifiedAt } : {}),
       }

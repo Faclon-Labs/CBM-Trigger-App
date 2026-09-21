@@ -189,7 +189,7 @@ export function ImportWizardModal({
             number={2}
             status={statuses.upload}
             title="Upload File"
-            description="Durations like “30min” or “2hr”; recipients as semicolon-separated emails — each one must be an account contact. Recipient Channels is optional (“vijay@x.io=sms”); blank means email."
+            description="Durations like “30min” or “2hr”; recipients as semicolon-separated emails — each one must be an account contact. Recipient Channels (“vijay@x.io=sms”) and Recipient Severities (“vijay@x.io=critical”) are optional; blank means email and both severities."
           >
             {phase === 'upload' && (
               <>

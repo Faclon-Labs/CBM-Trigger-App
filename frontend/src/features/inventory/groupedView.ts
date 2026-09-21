@@ -3,10 +3,12 @@ import type { DeviceInventoryRow } from '../../services/cbmParser'
 import {
   alertTypeFor,
   channelFor,
+  severityScopeFor,
   durationFor,
   isConfiguredBase,
   isConfiguredLevel,
   type AlertChannel,
+  type AlertSeverityScope,
   type BaseNotification,
   type EscalationLevel,
   type SensorAlertEntry,
@@ -58,6 +60,7 @@ export interface GroupSlot<T> {
 function slotSignature(
   value: BaseNotification | EscalationLevel | null | undefined,
   channels?: Record<string, AlertChannel>,
+  severities?: Record<string, AlertSeverityScope>,
 ): string {
   if (value == null) return 'none'
   const duration = (severity: CbmLevel) => {
@@ -71,7 +74,7 @@ function slotSignature(
     critical: duration('critical'),
     alertType: [alertTypeFor(value as BaseNotification, 'warning'), alertTypeFor(value as BaseNotification, 'critical')],
     recipients: [...value.recipients]
-      .map((r) => `${r.toLowerCase()}:${channelFor(r, channels)}`)
+      .map((r) => `${r.toLowerCase()}:${channelFor(r, channels)}:${severityScopeFor(r, severities)}`)
       .sort(),
   })
 }
@@ -79,8 +82,10 @@ function slotSignature(
 function consensus<T>(
   values: (T | null)[],
   channels: (Record<string, AlertChannel> | undefined)[],
+  severities: (Record<string, AlertSeverityScope> | undefined)[],
 ): GroupSlot<T> {
-  const signature = (index: number) => slotSignature(values[index] as never, channels[index])
+  const signature = (index: number) =>
+    slotSignature(values[index] as never, channels[index], severities[index])
   const first = signature(0)
   const mixed = values.some((_, i) => signature(i) !== first)
   return { value: mixed ? null : (values[0] ?? null), mixed }
@@ -121,15 +126,18 @@ export function computeDeviceGroups(
           ? false
           : null
       const entryChannels = entries.map((e) => e.channels)
+      const entrySeverities = entries.map((e) => e.severities)
       const base = consensus(
         entries.map((e) => (isConfiguredBase(e.base) ? (e.base as BaseNotification) : null)),
         entryChannels,
+        entrySeverities,
       )
       const depth = Math.max(0, ...entries.map((e) => e.escalations.length))
       const levels = Array.from({ length: depth }, (_, i) =>
         consensus(
           entries.map((e) => levelAt(e, i)),
           entryChannels,
+          entrySeverities,
         ),
       )
       return { key, name, rows: members, entries, enabled, base, levels }

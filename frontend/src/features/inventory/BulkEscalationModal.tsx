@@ -3,7 +3,12 @@ import { Modal, ModalHeader, ModalBody } from '@faclon-labs/design-sdk/Modal'
 import { Button } from '@faclon-labs/design-sdk/Button'
 import { SelectInput } from '@faclon-labs/design-sdk/SelectInput'
 import { ActionListItem } from '@faclon-labs/design-sdk/ActionListItem'
-import type { AlertChannel, BaseNotification, EscalationLevel } from '../../services/alertConfig'
+import type {
+  AlertChannel,
+  AlertSeverityScope,
+  BaseNotification,
+  EscalationLevel,
+} from '../../services/alertConfig'
 import type { Contact } from '../../services/contacts'
 import { EscalationEditor } from './EscalationEditor'
 import { usePolicyDraft } from './escalationDraft'
@@ -30,6 +35,7 @@ interface BulkEscalationModalProps {
     target: ApplySlot,
     value: BaseNotification | EscalationLevel,
     channels: Record<string, AlertChannel>,
+    severities: Record<string, AlertSeverityScope>,
   ) => void
   onClose: () => void
 }
@@ -114,6 +120,7 @@ function SlotDraft({
     target: ApplySlot,
     value: BaseNotification | EscalationLevel,
     channels: Record<string, AlertChannel>,
+    severities: Record<string, AlertSeverityScope>,
   ) => void
   onCancel: () => void
 }) {
@@ -134,7 +141,7 @@ function SlotDraft({
           label="Apply"
           onClick={() => {
             const value = slot === 'base' ? draft.submitBase() : draft.submitLevel()
-            if (value) onApply(slot, value, draft.channels)
+            if (value) onApply(slot, value, draft.channels, draft.severities)
           }}
         />
       </div>

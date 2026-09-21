@@ -11,6 +11,7 @@ import {
   levelMinutes,
   minutesFor,
   type AlertChannel,
+  type AlertSeverityScope,
   type AlertType,
   type BaseNotification,
   type CbmAlertConfig,
@@ -52,6 +53,9 @@ const FIXED_HEADERS = [
   // through each recipient cell: "devi@x.io=mail; vijay@x.io=mail+sms".
   // Blank = mail for everyone.
   'Recipient Channels',
+  // Severity scope is policy-scoped the same way: "vijay@x.io=critical"
+  // means that person gets only the critical trigger. Blank = both.
+  'Recipient Severities',
 ]
 /** First N columns are read-only reference data (locked under protection). */
 const LOCKED_COLUMN_COUNT = 4
@@ -112,6 +116,44 @@ export function parseChannelsCell(value: unknown): Record<string, AlertChannel> 
     if (word === 'mail' || word === 'email') map[key] = 'email'
     else if (word === 'sms' || word === 'phone' || word === 'text') map[key] = 'sms'
     else if (word === 'mail+sms' || word === 'sms+mail' || word === 'both') map[key] = 'both'
+  }
+  return map
+}
+
+/**
+ * Recipient Severities cell: "vijay@x.io=critical; devi@x.io=warning".
+ * Only recipients narrower than the both-severities default are written,
+ * so the common case leaves the cell empty.
+ */
+function severitiesCell(entry: SensorAlertEntry | undefined): string {
+  if (!entry?.severities) return ''
+  const keys = new Set([
+    ...(entry.base?.recipients ?? []),
+    ...entry.escalations.flatMap((e) => e.recipients),
+  ])
+  const parts: string[] = []
+  for (const key of keys) {
+    const scope = entry.severities[key]
+    if (scope === 'warning' || scope === 'critical') parts.push(`${key}=${scope}`)
+  }
+  return parts.join('; ')
+}
+
+/**
+ * "vijay@x.io=critical" → severity-scope map. Same leniency as the channel
+ * cell: unknown words and unknown recipients are ignored, falling back to
+ * both severities.
+ */
+export function parseSeveritiesCell(value: unknown): Record<string, AlertSeverityScope> {
+  const raw = String(value ?? '').trim()
+  if (raw === '') return {}
+  const map: Record<string, AlertSeverityScope> = {}
+  for (const part of raw.split(';')) {
+    const [rawKey, rawScope] = part.split('=')
+    const key = (rawKey ?? '').trim().toLowerCase()
+    if (!key || rawScope == null) continue
+    const word = rawScope.trim().toLowerCase().replace(/[^a-z+]/g, '')
+    if (word === 'warning' || word === 'critical' || word === 'both') map[key] = word
   }
   return map
 }
@@ -284,6 +326,7 @@ async function writeSensorWorkbook(
       durationCell(entry?.base),
       entry?.base?.recipients.join('; ') ?? '',
       channelsCell(entry),
+      severitiesCell(entry),
     ]
     for (let i = 0; i < levels; i++) {
       const esc = entry?.escalations[i]
@@ -360,6 +403,7 @@ function normalizeRecord(record: Record<string, unknown>): Record<string, unknow
     else if (key.startsWith('baseduration')) out.baseDuration = value
     else if (key === 'baserecipients') out.baseRecipients = value
     else if (key === 'recipientchannels' || key === 'channels') out.channels = value
+    else if (key === 'recipientseverities' || key === 'severities') out.severities = value
     // 'baseoccurrencevalue' etc. deliberately ignored — occ is derived.
     else {
       const duration =
@@ -575,11 +619,17 @@ export async function parseUpload(
     for (const [key, channel] of Object.entries(parsedChannels)) {
       if (rowKeys.has(key)) channels[key] = channel
     }
+    const parsedSeverities = parseSeveritiesCell(record.severities)
+    const severities: Record<string, AlertSeverityScope> = {}
+    for (const [key, scope] of Object.entries(parsedSeverities)) {
+      if (rowKeys.has(key) && scope !== 'both') severities[key] = scope
+    }
     const entry: SensorAlertEntry = {
       enabled: status === 'enabled' || status === 'true' || status === 'on',
       escalations,
       ...(base ? { base } : {}),
       ...(Object.keys(channels).length > 0 ? { channels } : {}),
+      ...(Object.keys(severities).length > 0 ? { severities } : {}),
     }
 
     const pair = device.thresholds[sensor]

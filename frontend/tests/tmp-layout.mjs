@@ -37,7 +37,12 @@ await page.waitForTimeout(300)
 const titleAfter = await page.locator('.page-title').boundingBox()
 const innerTop = await scroller.evaluate((el) => el.scrollTop)
 check('page collapses before rows scroll', (titleAfter == null || titleAfter.y < 0) && innerTop === 0, `titleY=${titleAfter?.y} innerTop=${innerTop}`)
-check('tabs still visible after collapse', await page.locator('.top-nav').isVisible())
+const tabsAfter = await page.locator('.top-nav').boundingBox()
+check(
+  'tabs scroll away with the page (not sticky)',
+  tabsAfter == null || tabsAfter.y + tabsAfter.height <= 0,
+  JSON.stringify(tabsAfter),
+)
 
 // 4. …then further wheel scrolls the rows with the header pinned + sealed
 await page.mouse.wheel(0, 2000)

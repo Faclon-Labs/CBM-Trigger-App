@@ -5,6 +5,7 @@ import {
   durationFor,
   occFromDuration,
   type AlertChannel,
+  type AlertSeverityScope,
   type AlertType,
   type BaseNotification,
   type Duration,
@@ -64,6 +65,9 @@ export interface PolicyDraft {
    */
   channels: Record<string, AlertChannel>
   setChannel: (key: string, channel: AlertChannel) => void
+  /** Severity scope per recipient — POLICY-scoped like `channels`. */
+  severities: Record<string, AlertSeverityScope>
+  setSeverity: (key: string, scope: AlertSeverityScope) => void
   search: string
   error: string | null
   /** `channel` seeds a first-time key; ignored once the key has a choice. */
@@ -80,6 +84,8 @@ type PolicyDraftInitial = {
   bounds?: SeverityBounds
   /** The POLICY's channel map (entry.channels), not this slot's. */
   channels?: Record<string, AlertChannel>
+  /** The POLICY's severity-scope map (entry.severities). */
+  severities?: Record<string, AlertSeverityScope>
 } & (
   | { mode: 'level'; level: EscalationLevel | null }
   | { mode: 'base'; base: BaseNotification | null }
@@ -189,6 +195,9 @@ export function usePolicyDraft(initial: PolicyDraftInitial): PolicyDraft {
   const [critical, setCritical] = useState<FieldState>(start.critical)
   const [recipients, setRecipients] = useState<string[]>(start.recipients)
   const [channels, setChannels] = useState<Record<string, AlertChannel>>(initial.channels ?? {})
+  const [severities, setSeverities] = useState<Record<string, AlertSeverityScope>>(
+    initial.severities ?? {},
+  )
   const [alertType, setAlertType] = useState<AlertType>(start.alertType)
   const [criticalAlertType, setCriticalAlertType] = useState<AlertType>(start.criticalAlertType)
   const [search, setSearch] = useState('')
@@ -271,6 +280,9 @@ export function usePolicyDraft(initial: PolicyDraftInitial): PolicyDraft {
     recipients,
     channels,
     setChannel: (key, channel) => setChannels((c) => ({ ...c, [key]: channel })),
+    // No seeding on addRecipient: an absent entry already means 'both'.
+    severities,
+    setSeverity: (key, scope) => setSeverities((c) => ({ ...c, [key]: scope })),
     search,
     error,
     addRecipient: (key, channel) => {

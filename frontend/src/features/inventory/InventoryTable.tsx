@@ -9,6 +9,7 @@ import type { DeviceInventoryRow } from '../../services/cbmParser'
 import { lockedChannelKeys } from '../../services/alertConfig'
 import type {
   AlertChannel,
+  AlertSeverityScope,
   BaseNotification,
   CbmAlertConfig,
   EscalationLevel,
@@ -57,6 +58,7 @@ interface InventoryTableProps {
     sensor: CbmSensorKey,
     base: BaseNotification | null,
     channels?: Record<string, AlertChannel>,
+    severities?: Record<string, AlertSeverityScope>,
   ) => void
   onSetEscalation: (
     devID: string,
@@ -64,6 +66,7 @@ interface InventoryTableProps {
     level: number,
     escalation: EscalationLevel | null,
     channels?: Record<string, AlertChannel>,
+    severities?: Record<string, AlertSeverityScope>,
   ) => void
   onSetThresholdOverride: (
     devID: string,
@@ -132,6 +135,7 @@ export function InventoryTable({
       current: entry.base ?? null,
       bounds: boundsFor([entry], 'base'),
       channels: entry.channels,
+      severities: entry.severities,
       lockedKeys: lockedChannelKeys(entry, 'base'),
     })
   }
@@ -150,6 +154,7 @@ export function InventoryTable({
       current: current && isConfiguredLevel(current) ? current : null,
       bounds: boundsFor([entry], level),
       channels: entry.channels,
+      severities: entry.severities,
       lockedKeys: lockedChannelKeys(entry, level),
     })
   }
@@ -332,8 +337,8 @@ export function InventoryTable({
         target={baseTarget}
         contacts={contacts}
         onClose={() => setBaseTarget(null)}
-        onSave={(base, channels) => {
-          if (baseTarget) onSetBase(baseTarget.devID, filters.sensor, base, channels)
+        onSave={(base, channels, severities) => {
+          if (baseTarget) onSetBase(baseTarget.devID, filters.sensor, base, channels, severities)
           setBaseTarget(null)
         }}
         onRemove={() => {
@@ -346,7 +351,7 @@ export function InventoryTable({
         target={popoverTarget}
         contacts={contacts}
         onClose={() => setPopoverTarget(null)}
-        onSave={(escalation, channels) => {
+        onSave={(escalation, channels, severities) => {
           if (popoverTarget) {
             onSetEscalation(
               popoverTarget.devID,
@@ -354,6 +359,7 @@ export function InventoryTable({
               popoverTarget.level,
               escalation,
               channels,
+              severities,
             )
           }
           setPopoverTarget(null)

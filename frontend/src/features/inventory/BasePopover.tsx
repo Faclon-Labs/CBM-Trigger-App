@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { Button } from '@faclon-labs/design-sdk/Button'
 import { IconButton } from '@faclon-labs/design-sdk/IconButton'
-import type { AlertChannel, BaseNotification } from '../../services/alertConfig'
+import type { AlertChannel, AlertSeverityScope, BaseNotification } from '../../services/alertConfig'
 import type { Contact } from '../../services/contacts'
 import { EscalationEditor } from './EscalationEditor'
 import { usePolicyDraft } from './escalationDraft'
@@ -18,6 +18,8 @@ export interface BasePopoverTarget {
   bounds?: SeverityBounds
   /** The POLICY's channel map — shared with every escalation level. */
   channels?: Record<string, AlertChannel>
+  /** The POLICY's severity-scope map — same sharing. */
+  severities?: Record<string, AlertSeverityScope>
   /** Keys whose channel an escalation level owns (locked here). */
   lockedKeys?: Set<string>
 }
@@ -25,7 +27,11 @@ export interface BasePopoverTarget {
 interface BasePopoverProps {
   target: BasePopoverTarget | null
   contacts: Contact[]
-  onSave: (base: BaseNotification, channels: Record<string, AlertChannel>) => void
+  onSave: (
+    base: BaseNotification,
+    channels: Record<string, AlertChannel>,
+    severities: Record<string, AlertSeverityScope>,
+  ) => void
   onRemove: () => void
   onClose: () => void
 }
@@ -52,6 +58,7 @@ function BasePopoverPanel({
     base: target.current,
     bounds: target.bounds,
     channels: target.channels,
+    severities: target.severities,
   })
   const panelRef = useRef<HTMLDivElement>(null)
 
@@ -72,7 +79,7 @@ function BasePopoverPanel({
 
   const save = () => {
     const base = draft.submitBase()
-    if (base) onSave(base, draft.channels)
+    if (base) onSave(base, draft.channels, draft.severities)
   }
 
   return createPortal(

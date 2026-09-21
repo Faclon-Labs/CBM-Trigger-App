@@ -123,6 +123,20 @@ forwarding them would add channels nobody chose. The choice is stored per
 recipient on the ENTRY (`cbmAlerts.devices[devID][sensor].channels`), not per
 slot, so the base trigger and every `escalationMatrix` entry always agree.
 
+### Severity scope (warning vs critical) — expressed by recipient membership
+
+The engine has no per-recipient severity field either: the app already creates
+ONE trigger per device × sensor × channel × severity, so scoping a recipient is
+done by **leaving them off the other severity's trigger**. Stored per recipient
+on the ENTRY (`cbmAlerts.devices[devID][sensor].severities`, values `warning` |
+`critical`, absent = both), policy-scoped and locked outside the owning slot
+exactly like `channels`. Filtering happens at payload build (base
+`selectedContacts` AND every `escalationMatrix` entry) and in the sync hash, so
+a scope flip alone re-syncs. A severity whose base has **zero in-scope
+recipients is not desired**: no trigger is created for it, and an existing one
+is deleted on the next sync — that is intentional, not a warning. Excel column
+`Recipient Severities` (`vijay@x.io=critical; …`, blank = both) round-trips it.
+
 There is **no list endpoint**: every created id is stored in `config.cbmAlerts.triggers`
 (`devID → sensor → channel → severity → {id, hash, state}`) and persisted immediately
 after each create, so an interrupted run can strand at most one trigger.

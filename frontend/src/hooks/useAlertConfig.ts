@@ -5,6 +5,7 @@ import {
   loadAlertConfig,
   saveAlertConfig,
   type AlertChannel,
+  type AlertSeverityScope,
   type BaseNotification,
   type CbmAlertConfig,
   type EscalationLevel,
@@ -200,10 +201,12 @@ export function useAlertConfig() {
       sensor: CbmSensorKey,
       base: BaseNotification | null,
       channels?: Record<string, AlertChannel>,
+      severities?: Record<string, AlertSeverityScope>,
     ) => {
       const current = latest.current.devices[devID]?.[sensor] ?? DEFAULT_ENTRY
       const entry: SensorAlertEntry = { ...current }
       if (channels) entry.channels = channels
+      if (severities) entry.severities = severities
       if (base && base.recipients.length > 0) {
         entry.base = base
       } else {
@@ -226,6 +229,7 @@ export function useAlertConfig() {
       level: number,
       escalation: EscalationLevel | null,
       channels?: Record<string, AlertChannel>,
+      severities?: Record<string, AlertSeverityScope>,
     ) => {
       const current = latest.current.devices[devID]?.[sensor] ?? DEFAULT_ENTRY
       const escalations = [...current.escalations]
@@ -237,7 +241,12 @@ export function useAlertConfig() {
         }
         escalations[level] = escalation
       }
-      setEntry(devID, sensor, { ...current, escalations, ...(channels ? { channels } : {}) })
+      setEntry(devID, sensor, {
+        ...current,
+        escalations,
+        ...(channels ? { channels } : {}),
+        ...(severities ? { severities } : {}),
+      })
     },
     [setEntry],
   )

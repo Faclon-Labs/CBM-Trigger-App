@@ -12,6 +12,7 @@ import { setSyncContext } from '../../services/triggerSync'
 import {
   patchEntrySlot,
   type AlertChannel,
+  type AlertSeverityScope,
   type BaseNotification,
   type EscalationLevel,
   type SensorAlertEntry,
@@ -272,19 +273,18 @@ export function InventoryPage() {
     target: 'base' | number,
     value: BaseNotification | EscalationLevel | null,
     channels?: Record<string, AlertChannel>,
+    severities?: Record<string, AlertSeverityScope>,
   ) => {
     applyBulk(
       devices.map((r) => {
         const current = getEntry(r.devID, filters.sensor)
-        const entry = patchEntrySlot(current, target, value)
-        // A bulk/group apply is the authority: the channel chosen here wins
-        // on every target device. Merged rather than replaced so recipients
-        // configured on OTHER slots keep the channel they already had.
-        return {
-          devID: r.devID,
-          sensor: filters.sensor,
-          entry: channels ? { ...entry, channels: { ...entry.channels, ...channels } } : entry,
-        }
+        let entry = patchEntrySlot(current, target, value)
+        // A bulk/group apply is the authority: the channel and severity
+        // chosen here win on every target device. Merged rather than
+        // replaced so recipients configured on OTHER slots keep theirs.
+        if (channels) entry = { ...entry, channels: { ...entry.channels, ...channels } }
+        if (severities) entry = { ...entry, severities: { ...entry.severities, ...severities } }
+        return { devID: r.devID, sensor: filters.sensor, entry }
       }),
     )
   }
@@ -300,8 +300,9 @@ export function InventoryPage() {
     target: 'base' | number,
     value: BaseNotification | EscalationLevel,
     channels?: Record<string, AlertChannel>,
+    severities?: Record<string, AlertSeverityScope>,
   ) => {
-    applySlotToDevices(selectedRows, target, value, channels)
+    applySlotToDevices(selectedRows, target, value, channels, severities)
     setBulkEscalationOpen(false)
   }
 
@@ -315,7 +316,8 @@ export function InventoryPage() {
     target: 'base' | number,
     value: BaseNotification | EscalationLevel | null,
     channels?: Record<string, AlertChannel>,
-  ) => applySlotToDevices(group.rows, target, value, channels)
+    severities?: Record<string, AlertSeverityScope>,
+  ) => applySlotToDevices(group.rows, target, value, channels, severities)
 
   const toggleGroupEnabled = (group: DeviceGroup, enabled: boolean) => {
     applyBulk(

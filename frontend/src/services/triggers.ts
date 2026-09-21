@@ -7,6 +7,7 @@ import {
   alertTypeFor,
   channelFor,
   durationFor,
+  recipientInSeverity,
   escalationRepeatCount,
   durationLabel,
   isConfiguredLevel,
@@ -48,7 +49,7 @@ export const N_TYPE = { once: 'borderCross', always: 'alwaysAlert' } as const
 export type NType = (typeof N_TYPE)[keyof typeof N_TYPE]
 
 /** Bump when the payload mapping changes → forces a re-sync for all. */
-export const TRIGGER_BUILDER_VERSION = 15
+export const TRIGGER_BUILDER_VERSION = 16
 
 /**
  * Outgoing trigger text: replace the em dash (and en dash) with an ASCII
@@ -251,7 +252,14 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
   )
   const unitText = engineUnitLabel(unit)
 
-  const base = resolveRecipients(entry.base?.recipients ?? [], contacts, entry.channels)
+  // Severity scoping: a recipient scoped to the OTHER severity is silently
+  // left off this trigger — that is the feature, not a failure.
+  const inScope = (key: string) => recipientInSeverity(key, entry.severities, severity)
+  const base = resolveRecipients(
+    (entry.base?.recipients ?? []).filter(inScope),
+    contacts,
+    entry.channels,
+  )
   for (const email of base.missing) {
     warnings.push(`${slot}: recipient "${email}" is not an account contact — skipped`)
   }
@@ -281,7 +289,11 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
 
   const escalationMatrix: TriggerEscalationEntry[] = []
   for (const level of entry.escalations.filter(isConfiguredLevel)) {
-    const levelContacts = resolveRecipients(level.recipients, contacts, entry.channels)
+    const levelKeys = level.recipients.filter(inScope)
+    // Every recipient of this level is scoped to the other severity:
+    // intentionally no entry on this trigger, and nothing to warn about.
+    if (levelKeys.length === 0) continue
+    const levelContacts = resolveRecipients(levelKeys, contacts, entry.channels)
     const levelNumber = escalationMatrix.length + 1
     for (const email of levelContacts.missing) {
       warnings.push(
