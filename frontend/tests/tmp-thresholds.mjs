@@ -9,7 +9,7 @@ const saves = []
 const browser = await chromium.launch()
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 const errors = trackErrors(page)
-await stubPlatform(page, { onSave: (b) => saves.push(b) })
+const counters = await stubPlatform(page, { onSave: (b) => saves.push(b) })
 await page.goto(`${BASE_URL}/?token=one-time`)
 await page.getByTestId('inventory-table').waitFor({ timeout: 10000 })
 await page.waitForTimeout(800)
@@ -36,10 +36,14 @@ check('manual value dashed', await fanWarning.evaluate((el) => el.classList.cont
 const fanCritical = row('Cooling Fan A1810').locator('.limit-cell-critical .limit-value')
 check('auto value stays plain', !(await fanCritical.evaluate((el) => el.classList.contains('limit-override'))))
 
-// Save payload carries thresholdOverride (warning only)
+// Overrides persist in their OWN doc (AISDK_CBM_LIMITS), not the main one —
+// the main doc must stay free of thresholdOverride so it cannot outgrow the
+// platform's request-size cap again.
 await page.waitForTimeout(1200)
-const saved = saves[saves.length - 1]?.config?.cbmAlerts?.devices?.FLVM_A1810?.velocity
-check('override persisted', saved?.thresholdOverride?.warning === 7.1 && saved?.thresholdOverride?.critical == null, JSON.stringify(saved ?? null))
+const savedLimits = counters.lastLimits?.FLVM_A1810?.velocity
+check('override persisted to the limits doc', savedLimits?.warning === 7.1 && savedLimits?.critical == null, JSON.stringify(counters.lastLimits ?? null))
+const mainEntry = saves[saves.length - 1]?.config?.cbmAlerts?.devices?.FLVM_A1810?.velocity
+check('main doc stays override-free', mainEntry?.thresholdOverride == null, JSON.stringify(mainEntry ?? null))
 
 // Invalid combo blocked: warning > critical
 await settleMouse()

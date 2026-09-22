@@ -165,6 +165,8 @@ export async function stubPlatform(
   page,
   {
     alertConfig = null,
+    /** Seed the CBM limits doc (devID → sensor → {warning, critical}). */
+    limitsConfig = null,
     onSave = null,
     onTriggerWrite = null,
     notifexpDelayMs = 0,
@@ -199,6 +201,9 @@ export async function stubPlatform(
     lastDPs: 0,
     /** Bodies POSTed to /account/event (category auto-creation). */
     eventCreates: [],
+    /** Writes of the AISDK_CBM_LIMITS doc (latest content in lastLimits). */
+    limitSaves: 0,
+    lastLimits: limitsConfig,
   }
   /** Live trigger titles by id (duplicate-title simulation). */
   const { liveTitles, liveStates, liveDocs } = engine
@@ -264,19 +269,34 @@ export async function stubPlatform(
       body: JSON.stringify({ success: true, data: CONTACTS }),
     }),
   )
-  await page.route('**/iosense-api/account/processFlow/byType/**', (r) =>
+  await page.route('**/iosense-api/account/processFlow/byType/**', (r) => {
+    const wantsLimits = r.request().url().includes('AISDK_CBM_LIMITS')
     r.fulfill({
       contentType: 'application/json',
       body: JSON.stringify({
         success: true,
-        data: alertConfig
-          ? { _id: 'cfg1', configType: 'AISDK', config: { cbmAlerts: alertConfig } }
-          : null,
+        data: wantsLimits
+          ? counters.lastLimits
+            ? { _id: 'lim1', configType: 'AISDK_CBM_LIMITS', config: { cbmLimits: counters.lastLimits } }
+            : null
+          : alertConfig
+            ? { _id: 'cfg1', configType: 'AISDK', config: { cbmAlerts: alertConfig } }
+            : null,
       }),
-    }),
-  )
+    })
+  })
   await page.route('**/iosense-api/account/userConfig**', (r) => {
-    onSave?.(r.request().postDataJSON())
+    const body = r.request().postDataJSON()
+    if (body?.configType === 'AISDK_CBM_LIMITS') {
+      counters.limitSaves++
+      counters.lastLimits = body.config?.cbmLimits ?? {}
+      r.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: { _id: 'lim1' } }),
+      })
+      return
+    }
+    onSave?.(body)
     r.fulfill({
       contentType: 'application/json',
       body: JSON.stringify({ success: true, data: { _id: 'cfg1' } }),

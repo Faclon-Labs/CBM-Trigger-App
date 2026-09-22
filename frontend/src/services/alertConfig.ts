@@ -376,6 +376,12 @@ export function defaultBase(recipients: string[]): BaseNotification {
 
 const CONFIG_TYPE = 'AISDK'
 const CONFIG_TITLE = 'CBM Alert Management'
+/* Limit overrides live in their OWN doc: 415 devices x 4 sensors of manual
+   limits inflated the AISDK doc past the platform's request-size cap (PUT
+   userConfig answered 413 and the save was lost). The split keeps the main
+   doc at its trigger-config size whatever the limits sheet does. */
+const LIMITS_CONFIG_TYPE = 'AISDK_CBM_LIMITS'
+const LIMITS_CONFIG_TITLE = 'CBM Alert Limits'
 
 interface UserConfigDoc {
   _id: string
@@ -398,6 +404,69 @@ interface WriteResponse {
 
 /** The AISDK doc is shared with other apps — keep the rest of it intact. */
 let docId: string | null = null
+let limitsDocId: string | null = null
+/** Last persisted limits JSON — a save that doesn't touch limits skips the second PUT. */
+let savedLimitsJson: string | null = null
+
+/** devID → sensor → manual override, the whole content of the limits doc. */
+type StoredLimits = Record<string, Partial<Record<CbmSensorKey, ThresholdOverride>>>
+
+/**
+ * Split the in-memory config for storage: the main doc without overrides
+ * (and without entries/fields that only restate defaults — the sanitizer
+ * rebuilds those on load), plus the compact limits map.
+ */
+function splitAlertConfig(config: CbmAlertConfig): { main: CbmAlertConfig; limits: StoredLimits } {
+  const limits: StoredLimits = {}
+  const devices: CbmAlertConfig['devices'] = {}
+  for (const [devID, sensors] of Object.entries(config.devices)) {
+    const slimSensors: CbmAlertConfig['devices'][string] = {}
+    for (const [sensor, entry] of Object.entries(sensors) as [CbmSensorKey, SensorAlertEntry][]) {
+      if (entry.thresholdOverride) {
+        limits[devID] = { ...limits[devID], [sensor]: entry.thresholdOverride }
+      }
+      const slim: Record<string, unknown> = {}
+      if (entry.enabled) slim.enabled = true
+      if (entry.escalations.length > 0) slim.escalations = entry.escalations
+      if (entry.base) slim.base = entry.base
+      if (entry.channels) slim.channels = entry.channels
+      if (entry.severities) slim.severities = entry.severities
+      // A limits-only entry stores nothing here (its override is in the
+      // limits doc) — dropping lastModified with it is the price of fitting
+      // 415-device uploads into the doc.
+      if (Object.keys(slim).length === 0) continue
+      if (entry.lastModified) slim.lastModified = entry.lastModified
+      slimSensors[sensor] = slim as unknown as SensorAlertEntry
+    }
+    if (Object.keys(slimSensors).length > 0) devices[devID] = slimSensors
+  }
+  const main: CbmAlertConfig = { version: config.version, devices }
+  if (config.triggers) main.triggers = config.triggers
+  return { main, limits }
+}
+
+/** External JSON → numbers-only override map. */
+function sanitizeLimits(stored: unknown): StoredLimits {
+  const clean: StoredLimits = {}
+  if (stored == null || typeof stored !== 'object') return clean
+  for (const [devID, sensors] of Object.entries(stored as Record<string, unknown>)) {
+    if (sensors == null || typeof sensors !== 'object') continue
+    const cleanSensors: StoredLimits[string] = {}
+    for (const [sensor, pair] of Object.entries(sensors as Record<string, unknown>)) {
+      if (pair == null || typeof pair !== 'object') continue
+      const warning = Number((pair as { warning?: unknown }).warning)
+      const critical = Number((pair as { critical?: unknown }).critical)
+      const override: ThresholdOverride = {}
+      if (Number.isFinite(warning)) override.warning = warning
+      if (Number.isFinite(critical)) override.critical = critical
+      if (override.warning != null || override.critical != null) {
+        cleanSensors[sensor as CbmSensorKey] = override
+      }
+    }
+    if (Object.keys(cleanSensors).length > 0) clean[devID] = cleanSensors
+  }
+  return clean
+}
 let docConfig: Record<string, unknown> = {}
 
 function cleanRecipients(raw: unknown): string[] {
@@ -647,6 +716,48 @@ function sanitizeAlertConfig(stored: unknown): CbmAlertConfig | null {
   return clean
 }
 
+async function loadLimitsDoc(): Promise<StoredLimits> {
+  try {
+    const response = await api.get<GetByTypeResponse>(
+      `/account/processFlow/byType/${LIMITS_CONFIG_TYPE}`,
+    )
+    const docs = Array.isArray(response.data) ? response.data : [response.data]
+    // Exact type match only: byType can echo other docs, and mistaking one
+    // for the limits doc would overwrite it on the next save.
+    const doc = docs.find((d) => d?._id && d.configType === LIMITS_CONFIG_TYPE)
+    if (response.success && doc?._id) {
+      limitsDocId = doc._id
+      const limits = sanitizeLimits(
+        (doc.config as { cbmLimits?: unknown } | undefined)?.cbmLimits,
+      )
+      savedLimitsJson = JSON.stringify(limits)
+      return limits
+    }
+  } catch (cause) {
+    if (!(cause instanceof ApiError && (cause.status === 404 || cause.status === 400))) {
+      throw cause
+    }
+  }
+  limitsDocId = null
+  savedLimitsJson = JSON.stringify({})
+  return {}
+}
+
+/** Fold the limits doc back into the entries (over any legacy embedded override). */
+function mergeLimits(config: CbmAlertConfig, limits: StoredLimits): CbmAlertConfig {
+  if (Object.keys(limits).length === 0) return config
+  const devices = { ...config.devices }
+  for (const [devID, sensors] of Object.entries(limits)) {
+    const current = { ...devices[devID] }
+    for (const [sensor, override] of Object.entries(sensors) as [CbmSensorKey, ThresholdOverride][]) {
+      const entry = current[sensor] ?? { enabled: false, escalations: [] }
+      current[sensor] = { ...entry, thresholdOverride: override }
+    }
+    devices[devID] = current
+  }
+  return { ...config, devices }
+}
+
 export async function loadAlertConfig(): Promise<CbmAlertConfig> {
   try {
     const response = await api.get<GetByTypeResponse>(
@@ -655,13 +766,14 @@ export async function loadAlertConfig(): Promise<CbmAlertConfig> {
     const docs = Array.isArray(response.data) ? response.data : [response.data]
     const doc =
       docs.find((d) => d?._id && d.configType === CONFIG_TYPE) ?? docs.find((d) => d?._id)
+    const limits = await loadLimitsDoc()
     if (response.success && doc?._id) {
       docId = doc._id
       docConfig = { ...(doc.config ?? {}) }
       const stored = sanitizeAlertConfig(doc.config?.cbmAlerts)
-      if (stored) return stored
+      if (stored) return mergeLimits(stored, limits)
     }
-    return EMPTY_ALERT_CONFIG
+    return mergeLimits(EMPTY_ALERT_CONFIG, limits)
   } catch (cause) {
     // No config document yet is a normal first-run state, not an error.
     if (cause instanceof ApiError && (cause.status === 404 || cause.status === 400)) {
@@ -671,8 +783,38 @@ export async function loadAlertConfig(): Promise<CbmAlertConfig> {
   }
 }
 
+/** PUT/POST the limits doc — only called when its content actually changed. */
+async function saveLimitsDoc(limits: StoredLimits): Promise<void> {
+  if (limitsDocId) {
+    const response = await api.put<WriteResponse>(`/account/userConfig/${limitsDocId}`, {
+      configType: LIMITS_CONFIG_TYPE,
+      config: { cbmLimits: limits },
+    })
+    if (!response.success) throw new Error('updateUserConfig (limits) returned success: false')
+    return
+  }
+  const response = await api.post<WriteResponse>('/account/userConfig', {
+    configType: LIMITS_CONFIG_TYPE,
+    title: LIMITS_CONFIG_TITLE,
+    description: 'Manual warning/critical limit overrides for CBM devices',
+    config: { cbmLimits: limits },
+  })
+  if (!response.success) throw new Error('addUserConfig (limits) returned success: false')
+  limitsDocId = response.data?._id ?? null
+}
+
 export async function saveAlertConfig(cbmAlerts: CbmAlertConfig): Promise<void> {
-  docConfig = { ...docConfig, cbmAlerts }
+  const { main, limits } = splitAlertConfig(cbmAlerts)
+  // Limits go FIRST: if the main PUT then fails, the merge on reload still
+  // restores every override from the limits doc.
+  const limitsJson = JSON.stringify(limits)
+  if (limitsJson !== savedLimitsJson) {
+    if (limitsDocId != null || Object.keys(limits).length > 0) {
+      await saveLimitsDoc(limits)
+    }
+    savedLimitsJson = limitsJson
+  }
+  docConfig = { ...docConfig, cbmAlerts: main }
   if (docId) {
     const response = await api.put<WriteResponse>(`/account/userConfig/${docId}`, {
       configType: CONFIG_TYPE,

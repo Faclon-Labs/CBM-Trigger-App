@@ -22,7 +22,8 @@ const check = (name, ok, detail = '') =>
 const browser = await chromium.launch()
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 const errors = trackErrors(page)
-await stubPlatform(page)
+const saves = []
+const counters = await stubPlatform(page, { onSave: (b) => saves.push(b) })
 await page.goto(`${BASE_URL}/?token=one-time`)
 await page.getByTestId('inventory-table').waitFor({ timeout: 10000 })
 await page.waitForTimeout(600)
@@ -166,6 +167,34 @@ check(
     .count()) >= 1,
 )
 
+// Persistence: the override goes to its OWN doc (AISDK_CBM_LIMITS); the main
+// AISDK doc stays free of thresholdOverride so a 415-device sheet cannot
+// push it past the platform's request-size cap (the live 413).
+await page.waitForTimeout(1200)
+check(
+  'override saved to the limits doc',
+  counters.limitSaves >= 1 && counters.lastLimits?.FLVM_A1810?.velocity?.warning === 5.5,
+  JSON.stringify(counters.lastLimits ?? null),
+)
+check(
+  'main doc carries no override entry',
+  saves.length > 0 &&
+    saves[saves.length - 1]?.config?.cbmAlerts?.devices?.FLVM_A1810?.velocity?.thresholdOverride ==
+      null,
+)
+
+// The reported regression: a refresh must merge the limits doc back in.
+await page.reload()
+await page.getByTestId('inventory-table').waitFor({ timeout: 10000 })
+await page.waitForTimeout(800)
+check(
+  'override survives a reload',
+  (await page
+    .locator('tbody tr', { hasText: 'Cooling Fan A1810' })
+    .locator('.limit-value.limit-override')
+    .count()) >= 1,
+)
+
 // ---------------------------------------------------------------------------
 // Phase D — the re-downloaded sheet marks the override like the app
 
@@ -221,6 +250,12 @@ check(
     .locator('tbody tr', { hasText: 'Cooling Fan A1810' })
     .locator('.limit-value.limit-override')
     .count()) === 0,
+)
+await page.waitForTimeout(1200)
+check(
+  'reset also clears the limits doc',
+  counters.lastLimits?.FLVM_A1810?.velocity == null,
+  JSON.stringify(counters.lastLimits ?? null),
 )
 
 check('console clean', errors.length === 0, JSON.stringify(errors))

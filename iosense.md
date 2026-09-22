@@ -37,6 +37,15 @@ an `organisation` header; base URL and organisation come from `.env`
 The AISDK document is shared with other apps — only `config.cbmAlerts` is rewritten, the
 rest of the document is preserved.
 
+**Size cap (observed live 2026-09-22):** `PUT /account/userConfig/{id}` answers
+**413 Content Too Large** (plain text/html error page) when the body outgrows the
+server's request limit — 415 devices × 4 sensors of manual limit overrides pushed the
+AISDK doc past it and the save was silently lost. Manual limits therefore live in a
+SECOND doc, `configType: AISDK_CBM_LIMITS` (`config.cbmLimits = {devID: {sensor:
+{warning, critical}}}`), saved before the main PUT and only when changed; the app
+merges the two on load. Same GET/POST/PUT endpoints, exact-configType match on read.
+Anything else that scales per device × sensor must not go into the AISDK doc.
+
 ## Trigger engine (custom endpoints, cURL-proven — not in the MCP registry)
 
 | Operation | Endpoint | Notes |
