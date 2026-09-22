@@ -7,7 +7,7 @@ import { useAlertConfig } from '../../hooks/useAlertConfig'
 import { useRowSelection } from '../../hooks/useRowSelection'
 import { fetchContacts, type Contact } from '../../services/contacts'
 import { fetchContactGroups, mergeContacts } from '../../services/contactGroups'
-import { exportSelected } from '../../services/excel'
+import { exportSelected, type LimitChange } from '../../services/excel'
 import { setSyncContext } from '../../services/triggerSync'
 import {
   patchEntrySlot,
@@ -334,6 +334,21 @@ export function InventoryPage() {
    * columns in the file win; a file without them keeps the device's
    * already-configured base (else the parser's L1 seed applies).
    */
+  /** Limits mode of the wizard: rewrite each device+sensor's manual override. */
+  const applyLimits = (changes: LimitChange[]) => {
+    applyBulk(
+      changes.map(({ devID, sensor, override }) => {
+        const { thresholdOverride: _prev, ...rest } = getEntry(devID, sensor)
+        return { devID, sensor, entry: override ? { ...rest, thresholdOverride: override } : rest }
+      }),
+    )
+    const devices = new Set(changes.map((c) => c.devID)).size
+    toast.show({
+      color: 'Positive',
+      content: `Limit values updated on ${devices} device${devices === 1 ? '' : 's'}.`,
+    })
+  }
+
   const applyImport = (
     entries: (Parameters<typeof applyBulk>[0][number] & { hasExplicitBase?: boolean })[],
   ) => {
@@ -518,6 +533,7 @@ export function InventoryPage() {
         contacts={contacts}
         minLevels={escalationColumns}
         onApply={applyImport}
+        onApplyLimits={applyLimits}
       />
     </div>
   )

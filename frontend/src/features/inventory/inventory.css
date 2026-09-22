@@ -1690,6 +1690,20 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
   padding: var(--spacing-4, 4px) 0;
 }
 
+/* Upload-type choice sits above the steps on its own raised card, so the
+   two sheet formats read as a fork BEFORE the download step. */
+.wizard-mode {
+  margin-bottom: var(--spacing-16, 16px);
+  padding: var(--spacing-12, 12px) var(--spacing-16, 16px);
+  border: 1px solid var(--border-gray-subtle, #ececef);
+  border-radius: var(--r-card);
+  background: var(--surface-raised);
+}
+
+.wizard-mode .fds-radio-group__content {
+  gap: var(--spacing-24, 24px);
+}
+
 .wizard-step-row {
   position: relative;
   display: flex;

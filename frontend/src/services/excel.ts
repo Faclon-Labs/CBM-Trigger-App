@@ -18,6 +18,7 @@ import {
   type Duration,
   type EscalationLevel,
   type SensorAlertEntry,
+  type ThresholdOverride,
 } from './alertConfig'
 
 /**
@@ -645,6 +646,236 @@ export async function parseUpload(
     if (result.skipped.length > problemsBefore) continue
     result.rows.push({ devID, sensor, entry, hasExplicitBase, thresholdDiff })
   }
+
+  return result
+}
+
+/* ── Limit-values template (all sensors, warning/critical only) ─────────
+   The second bulk-upload mode: no trigger config at all, just the manual
+   limit values. One row per device, one Warning+Critical column pair per
+   sensor. A value equal to the device metadata is "fine" (no override); a
+   differing value becomes/updates the manual thresholdOverride — the same
+   store the table's limit editor writes. */
+
+const LIMIT_SENSORS = Object.keys(CBM_CONFIG.sensors) as CbmSensorKey[]
+
+/** One device+sensor whose effective limits change on apply. */
+export interface LimitChange {
+  devID: string
+  devName: string
+  sensor: CbmSensorKey
+  warning: number | null
+  critical: number | null
+  /** null = back to pure metadata (override removed). */
+  override: ThresholdOverride | null
+}
+
+export interface LimitsUploadResult {
+  changes: LimitChange[]
+  skipped: string[]
+}
+
+const effectivePair = (
+  row: DeviceInventoryRow,
+  config: CbmAlertConfig,
+  sensor: CbmSensorKey,
+): { warning: number | null; critical: number | null } => {
+  const meta = row.thresholds[sensor]
+  const override = config.devices[row.devID]?.[sensor]?.thresholdOverride
+  return {
+    warning: override?.warning ?? meta.warning ?? null,
+    critical: override?.critical ?? meta.critical ?? null,
+  }
+}
+
+export async function buildLimitsTemplate(
+  rows: DeviceInventoryRow[],
+  config: CbmAlertConfig,
+): Promise<void> {
+  const ExcelJS = (await import('exceljs')).default
+  const workbook = new ExcelJS.Workbook()
+  const sheet = workbook.addWorksheet('Limits')
+  // Both header rows + the identity columns stay on screen while scrolling.
+  sheet.views = [{ state: 'frozen', xSplit: 2, ySplit: 2 }]
+
+  const border = {
+    top: { style: 'thin' as const },
+    bottom: { style: 'thin' as const },
+    left: { style: 'thin' as const },
+    right: { style: 'thin' as const },
+  }
+  const fill = (argb: string) => ({ type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb } })
+
+  sheet.getColumn(1).width = 34
+  sheet.getColumn(2).width = 16
+  for (let i = 0; i < LIMIT_SENSORS.length * 2; i++) sheet.getColumn(3 + i).width = 12
+
+  // Row 1: identity headers (merged down) + one merged group per sensor.
+  sheet.mergeCells(1, 1, 2, 1)
+  sheet.mergeCells(1, 2, 2, 2)
+  sheet.getCell(1, 1).value = 'Device Name'
+  sheet.getCell(1, 2).value = 'DeviceID'
+  LIMIT_SENSORS.forEach((sensor, i) => {
+    const col = 3 + i * 2
+    sheet.mergeCells(1, col, 1, col + 1)
+    sheet.getCell(1, col).value = CBM_CONFIG.sensors[sensor].label
+    sheet.getCell(2, col).value = 'Warning'
+    sheet.getCell(2, col + 1).value = 'Critical'
+  })
+
+  const ordered = [...rows].sort((a, b) =>
+    a.devName.localeCompare(b.devName, undefined, { numeric: true, sensitivity: 'base' }),
+  )
+  for (const row of ordered) {
+    const cells: (string | number)[] = [row.devName, row.devID]
+    for (const sensor of LIMIT_SENSORS) {
+      const pair = effectivePair(row, config, sensor)
+      cells.push(pair.warning ?? '', pair.critical ?? '')
+    }
+    const added = sheet.addRow(cells)
+    // A value bypassing the metadata keeps the app's override marker: a
+    // dashed blue box on a light-blue fill, exactly like the table cell.
+    LIMIT_SENSORS.forEach((sensor, i) => {
+      const meta = row.thresholds[sensor]
+      const override = config.devices[row.devID]?.[sensor]?.thresholdOverride
+      const mark = (cell: import('exceljs').Cell) => {
+        cell.fill = fill('FFF5F8FF')
+        cell.border = {
+          top: { style: 'dashed', color: { argb: 'FF2563EB' } },
+          bottom: { style: 'dashed', color: { argb: 'FF2563EB' } },
+          left: { style: 'dashed', color: { argb: 'FF2563EB' } },
+          right: { style: 'dashed', color: { argb: 'FF2563EB' } },
+        }
+      }
+      if (override?.warning != null && override.warning !== meta.warning) mark(added.getCell(3 + i * 2))
+      if (override?.critical != null && override.critical !== meta.critical) mark(added.getCell(4 + i * 2))
+    })
+  }
+
+  sheet.eachRow((row, rowNumber) => {
+    row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+      cell.alignment = { horizontal: 'center', vertical: 'middle' }
+      if (rowNumber <= 2) {
+        // Screenshot theme: yellow identity headers, orange Warning, red
+        // Critical (white text), all boxed.
+        cell.border = border
+        cell.font = { bold: true }
+        if (colNumber <= 2) {
+          if (rowNumber === 1) cell.fill = fill('FFFFC000')
+        } else if (rowNumber === 2) {
+          const warningCol = (colNumber - 3) % 2 === 0
+          cell.fill = fill(warningCol ? 'FFED7D31' : 'FFE34935')
+          cell.font = { bold: true, color: { argb: 'FFFFFFFF' } }
+        }
+      } else {
+        cell.protection = { locked: colNumber <= 2 }
+      }
+    })
+  })
+
+  await sheet.protect('', {
+    selectLockedCells: true,
+    selectUnlockedCells: true,
+    formatColumns: true,
+    formatRows: true,
+  })
+
+  downloadBuffer(await workbook.xlsx.writeBuffer(), 'cbm-limits.xlsx')
+}
+
+/**
+ * Parse the limits sheet back. Matching is by DeviceID when the column is
+ * present (names repeat in real plants), by name otherwise. A blank cell
+ * keeps the current effective value; a number equal to the metadata clears
+ * that side's override; any other number becomes the override.
+ */
+export async function parseLimitsUpload(
+  file: File,
+  rows: DeviceInventoryRow[],
+  config: CbmAlertConfig,
+): Promise<LimitsUploadResult> {
+  const XLSX = await import('xlsx')
+  const book = XLSX.read(await file.arrayBuffer())
+  const sheet = book.Sheets[book.SheetNames[0]]
+  if (!sheet) throw new Error('The file has no sheets')
+  const grid = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '' })
+  if (grid.length < 3) return { changes: [], skipped: ['No data rows found below the two header rows'] }
+
+  const norm = (v: unknown) => String(v ?? '').trim().toLowerCase()
+  const groupRow = grid[0] ?? []
+  // Merged group cells surface their label in the FIRST column of the pair.
+  const sensorCols = new Map<CbmSensorKey, number>()
+  for (const sensor of LIMIT_SENSORS) {
+    const label = CBM_CONFIG.sensors[sensor].label.toLowerCase()
+    const at = groupRow.findIndex((cell) => norm(cell) === label)
+    if (at >= 0) sensorCols.set(sensor, at)
+  }
+  if (sensorCols.size === 0) {
+    return { changes: [], skipped: ['No sensor columns recognised — use the downloaded limits template'] }
+  }
+  const idCol = groupRow.findIndex((cell) => norm(cell).replace(/[^a-z]/g, '') === 'deviceid')
+
+  const byID = new Map(rows.map((r) => [r.devID.toLowerCase(), r]))
+  const byName = new Map(rows.map((r) => [r.devName.trim().toLowerCase(), r]))
+  const result: LimitsUploadResult = { changes: [], skipped: [] }
+  const seen = new Set<string>()
+
+  grid.slice(2).forEach((cells, i) => {
+    const line = `Row ${i + 3}`
+    const name = String(cells[0] ?? '').trim()
+    const id = idCol >= 0 ? String(cells[idCol] ?? '').trim() : ''
+    if (!name && !id) return
+    const row = (id && byID.get(id.toLowerCase())) || byName.get(name.toLowerCase())
+    if (!row) {
+      result.skipped.push(`${line} (${name || id}): device not found in the current table`)
+      return
+    }
+    if (seen.has(row.devID)) {
+      result.skipped.push(`${line} (${row.devName}): duplicate device row`)
+      return
+    }
+    seen.add(row.devID)
+
+    for (const [sensor, col] of sensorCols) {
+      const label = CBM_CONFIG.sensors[sensor].label
+      const current = effectivePair(row, config, sensor)
+      const parse = (raw: unknown, side: string): number | null | undefined => {
+        const text = String(raw ?? '').trim()
+        if (text === '') return undefined // blank = keep current
+        const n = Number(text)
+        if (!Number.isFinite(n) || n <= 0) {
+          result.skipped.push(`${line} (${row.devName}): ${label} ${side} "${text}" is not a positive number`)
+          return null
+        }
+        return n
+      }
+      const rawWarning = parse(cells[col], 'warning')
+      const rawCritical = parse(cells[col + 1], 'critical')
+      if (rawWarning === null || rawCritical === null) continue
+      const warning = rawWarning === undefined ? current.warning : rawWarning
+      const critical = rawCritical === undefined ? current.critical : rawCritical
+      if (warning != null && critical != null && warning >= critical) {
+        result.skipped.push(
+          `${line} (${row.devName}): ${label} warning ${warning} must be below critical ${critical}`,
+        )
+        continue
+      }
+      if (warning === current.warning && critical === current.critical) continue
+
+      const meta = row.thresholds[sensor]
+      const override: ThresholdOverride = {}
+      if (warning != null && warning !== meta.warning) override.warning = warning
+      if (critical != null && critical !== meta.critical) override.critical = critical
+      result.changes.push({
+        devID: row.devID,
+        devName: row.devName,
+        sensor,
+        warning,
+        critical,
+        override: Object.keys(override).length > 0 ? override : null,
+      })
+    }
+  })
 
   return result
 }
