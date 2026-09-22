@@ -408,6 +408,51 @@ let limitsDocId: string | null = null
 /** Last persisted limits JSON — a save that doesn't touch limits skips the second PUT. */
 let savedLimitsJson: string | null = null
 
+/* ── Compressed storage ─────────────────────────────────────────────────
+   The userConfig PUT has a request-size cap (413 Content Too Large, seen
+   live at ~415 devices): a fleet of near-identical policies is exactly the
+   JSON gzip eats for breakfast, so both blobs are stored as
+   { v: 1, gz: <base64 gzip of the JSON> }. Plain objects still load — docs
+   written before compression, and environments without CompressionStream
+   (which then also save plain). */
+
+interface PackedBlob {
+  v: 1
+  gz: string
+}
+
+const canCompress = () =>
+  typeof CompressionStream !== 'undefined' && typeof DecompressionStream !== 'undefined'
+
+async function packBlob(value: unknown): Promise<unknown> {
+  if (!canCompress()) return value
+  const stream = new Blob([JSON.stringify(value)])
+    .stream()
+    .pipeThrough(new CompressionStream('gzip'))
+  const bytes = new Uint8Array(await new Response(stream).arrayBuffer())
+  let binary = ''
+  const chunk = 0x8000
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  }
+  return { v: 1, gz: btoa(binary) } satisfies PackedBlob
+}
+
+/** Packed blob → parsed JSON; anything else passes through unchanged. */
+async function unpackBlob(stored: unknown): Promise<unknown> {
+  const gz = (stored as PackedBlob | null | undefined)?.gz
+  if (typeof gz !== 'string' || !canCompress()) return stored
+  try {
+    const bytes = Uint8Array.from(atob(gz), (c) => c.charCodeAt(0))
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
+    return JSON.parse(await new Response(stream).text())
+  } catch {
+    // A corrupt blob loads as empty rather than crashing the page; the next
+    // save rewrites it whole.
+    return null
+  }
+}
+
 /** devID → sensor → manual override, the whole content of the limits doc. */
 type StoredLimits = Record<string, Partial<Record<CbmSensorKey, ThresholdOverride>>>
 
@@ -728,7 +773,7 @@ async function loadLimitsDoc(): Promise<StoredLimits> {
     if (response.success && doc?._id) {
       limitsDocId = doc._id
       const limits = sanitizeLimits(
-        (doc.config as { cbmLimits?: unknown } | undefined)?.cbmLimits,
+        await unpackBlob((doc.config as { cbmLimits?: unknown } | undefined)?.cbmLimits),
       )
       savedLimitsJson = JSON.stringify(limits)
       return limits
@@ -770,7 +815,7 @@ export async function loadAlertConfig(): Promise<CbmAlertConfig> {
     if (response.success && doc?._id) {
       docId = doc._id
       docConfig = { ...(doc.config ?? {}) }
-      const stored = sanitizeAlertConfig(doc.config?.cbmAlerts)
+      const stored = sanitizeAlertConfig(await unpackBlob(doc.config?.cbmAlerts))
       if (stored) return mergeLimits(stored, limits)
     }
     return mergeLimits(EMPTY_ALERT_CONFIG, limits)
@@ -785,10 +830,11 @@ export async function loadAlertConfig(): Promise<CbmAlertConfig> {
 
 /** PUT/POST the limits doc — only called when its content actually changed. */
 async function saveLimitsDoc(limits: StoredLimits): Promise<void> {
+  const cbmLimits = await packBlob(limits)
   if (limitsDocId) {
     const response = await api.put<WriteResponse>(`/account/userConfig/${limitsDocId}`, {
       configType: LIMITS_CONFIG_TYPE,
-      config: { cbmLimits: limits },
+      config: { cbmLimits },
     })
     if (!response.success) throw new Error('updateUserConfig (limits) returned success: false')
     return
@@ -797,7 +843,7 @@ async function saveLimitsDoc(limits: StoredLimits): Promise<void> {
     configType: LIMITS_CONFIG_TYPE,
     title: LIMITS_CONFIG_TITLE,
     description: 'Manual warning/critical limit overrides for CBM devices',
-    config: { cbmLimits: limits },
+    config: { cbmLimits },
   })
   if (!response.success) throw new Error('addUserConfig (limits) returned success: false')
   limitsDocId = response.data?._id ?? null
@@ -814,7 +860,7 @@ export async function saveAlertConfig(cbmAlerts: CbmAlertConfig): Promise<void> 
     }
     savedLimitsJson = limitsJson
   }
-  docConfig = { ...docConfig, cbmAlerts: main }
+  docConfig = { ...docConfig, cbmAlerts: (await packBlob(main)) as CbmAlertConfig }
   if (docId) {
     const response = await api.put<WriteResponse>(`/account/userConfig/${docId}`, {
       configType: CONFIG_TYPE,

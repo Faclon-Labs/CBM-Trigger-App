@@ -45,6 +45,13 @@ SECOND doc, `configType: AISDK_CBM_LIMITS` (`config.cbmLimits = {devID: {sensor:
 {warning, critical}}}`), saved before the main PUT and only when changed; the app
 merges the two on load. Same GET/POST/PUT endpoints, exact-configType match on read.
 Anything else that scales per device × sensor must not go into the AISDK doc.
+**Compression (added same day, after the MAIN doc hit 413 too** — pasting one
+policy across 130+ devices): both blobs are now stored gzipped —
+`config.cbmAlerts` / `config.cbmLimits` = `{ v: 1, gz: <base64 gzip of the
+JSON> }`. A 415-device config is ~458 KB plain → ~10 KB packed. Plain objects
+(pre-compression docs) still load; environments without `CompressionStream`
+save plain. Decoding for tests lives in `tests/stub-routes.mjs` (`unpackBlob`,
+node:zlib).
 
 ## Trigger engine (custom endpoints, cURL-proven — not in the MCP registry)
 

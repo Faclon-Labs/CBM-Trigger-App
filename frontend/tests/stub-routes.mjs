@@ -1,3 +1,4 @@
+import { gunzipSync } from 'node:zlib'
 /**
  * Shared Playwright route stubs for interaction tests: a 2-asset / 4-device
  * account with areas, thresholds, contacts and an optional saved alert
@@ -285,8 +286,19 @@ export async function stubPlatform(
       }),
     })
   })
+  /** The app gzips config blobs ({v, gz}) — hand tests the plain JSON. */
+  const unpackBlob = (value) => {
+    if (typeof value?.gz !== 'string') return value
+    return JSON.parse(gunzipSync(Buffer.from(value.gz, 'base64')).toString('utf8'))
+  }
   await page.route('**/iosense-api/account/userConfig**', (r) => {
     const body = r.request().postDataJSON()
+    if (body?.config?.cbmAlerts != null) {
+      body.config.cbmAlerts = unpackBlob(body.config.cbmAlerts)
+    }
+    if (body?.config?.cbmLimits != null) {
+      body.config.cbmLimits = unpackBlob(body.config.cbmLimits)
+    }
     if (body?.configType === 'AISDK_CBM_LIMITS') {
       counters.limitSaves++
       counters.lastLimits = body.config?.cbmLimits ?? {}
