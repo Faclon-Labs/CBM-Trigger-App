@@ -16,6 +16,9 @@ const savedConfig = {
           { afterMinutes: 120, recipients: ['rahul@iosense.io', 'devi@iosense.io'] },
         ],
         lastModified: { at: '2026-08-01T10:30:00.000Z' },
+        // Policy-scoped per-recipient choices — a paste must carry BOTH.
+        channels: { 'vijay@iosense.io': 'email' },
+        severities: { 'vijay@iosense.io': 'critical' },
       },
       temperature: { enabled: false, escalations: [{ afterMinutes: 10, recipients: ['devi@iosense.io'] }] },
     },
@@ -82,10 +85,47 @@ const row2Checked = await row('Drive Motor A1811')
   .getAttribute('aria-checked')
 check('full paste applied enabled status', row2Checked === 'true', `aria-checked=${row2Checked}`)
 
+// Channels + severities travel with the paste: on the target device Vijay
+// must still be mail-only and critical-only, not the both/both defaults.
+await row('Drive Motor A1811').locator('.col-base .esc-card').click()
+const popover = page.locator('.escalation-popover')
+await popover.waitFor()
+const vijayRow = popover.locator('.recipient-row', { hasText: 'Vijay Chintala' })
+check(
+  'pasted channel preserved (mail on, sms off)',
+  (await vijayRow.locator('[data-channel="email"]').getAttribute('aria-pressed')) === 'true' &&
+    (await vijayRow.locator('[data-channel="sms"]').getAttribute('aria-pressed')) === 'false',
+)
+check(
+  'pasted severity scope preserved (critical only)',
+  (await vijayRow.locator('button[data-severity="warning"]').getAttribute('aria-pressed')) === 'false' &&
+    (await vijayRow.locator('button[data-severity="critical"]').getAttribute('aria-pressed')) === 'true',
+)
+await page.keyboard.press('Escape')
+await page.waitForTimeout(300)
+
 // Saved payload has lastModified stamps
 const lastSave = saves[saves.length - 1]
 const savedEntry = lastSave?.config?.cbmAlerts?.devices?.FLVM_A1811?.velocity
 check('save carries lastModified stamp', typeof savedEntry?.lastModified?.at === 'string', JSON.stringify(savedEntry ?? null))
+
+// Deleting the base kills the trigger, so an enabled status has nothing
+// left to describe — it must flip to Disabled on its own.
+const fanRow = row('Cooling Fan A1810')
+check(
+  'device enabled before base removal',
+  (await fanRow.locator('.status-cell input').getAttribute('aria-checked')) === 'true',
+)
+await fanRow.locator('.col-base .esc-card').click()
+const basePopover = page.locator('.escalation-popover')
+await basePopover.waitFor()
+await basePopover.getByRole('button', { name: 'Remove' }).click()
+await page.waitForTimeout(600)
+check(
+  'removing the base auto-disables the device',
+  (await fanRow.locator('.status-cell input').getAttribute('aria-checked')) === 'false',
+  await fanRow.locator('.status-cell').textContent(),
+)
 
 console.log('console errors:', JSON.stringify(errors))
 await browser.close()

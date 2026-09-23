@@ -212,9 +212,11 @@ export function useAlertConfig() {
       } else {
         // Removing the base removes the whole alert: the engine deletes the
         // trigger (escalation matrix included), so the levels must not
-        // linger in the app config either.
+        // linger in the app config either, and the status flips to disabled
+        // — there is no trigger left for "enabled" to describe.
         delete entry.base
         entry.escalations = []
+        entry.enabled = false
       }
       setEntry(devID, sensor, entry)
     },

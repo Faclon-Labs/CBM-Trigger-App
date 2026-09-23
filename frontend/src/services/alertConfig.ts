@@ -348,9 +348,10 @@ export function patchEntrySlot(
     if (value && value.recipients.length > 0) return { ...entry, base: value }
     // Removing the base removes the whole alert: the engine deletes the
     // trigger (escalation matrix included), so the levels must not linger
-    // in the app config either. Same rule as the per-device editor.
+    // in the app config either, and the status flips to disabled — there is
+    // no trigger left for "enabled" to describe. Same rule as the editor.
     delete entry.base
-    return { ...entry, escalations: [] }
+    return { ...entry, escalations: [], enabled: false }
   }
   const escalations = [...current.escalations]
   if (value === null) {

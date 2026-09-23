@@ -253,15 +253,31 @@ export function InventoryPage() {
           sensor: clipboard.sensor,
           // Policy fields only — trigger refs live OUTSIDE entries (in
           // config.triggers) precisely so copy/paste can never leak the
-          // source device's engine trigger ids.
+          // source device's engine trigger ids, and thresholdOverride stays
+          // behind because limits are per-device. Channels + severities ARE
+          // part of the policy: without them a pasted recipient falls back
+          // to the both-channels / both-severities defaults.
           entry:
             clipboard.mode === 'full'
               ? {
                   enabled: clipboard.entry.enabled,
                   escalations: clipboard.entry.escalations,
                   ...(clipboard.entry.base ? { base: clipboard.entry.base } : {}),
+                  ...(clipboard.entry.channels ? { channels: clipboard.entry.channels } : {}),
+                  ...(clipboard.entry.severities ? { severities: clipboard.entry.severities } : {}),
                 }
-              : { ...current, escalations: clipboard.entry.escalations },
+              : {
+                  ...current,
+                  escalations: clipboard.entry.escalations,
+                  // Copied maps win for the recipients they name; the
+                  // target's own recipients keep their existing choices.
+                  ...(clipboard.entry.channels || current.channels
+                    ? { channels: { ...current.channels, ...clipboard.entry.channels } }
+                    : {}),
+                  ...(clipboard.entry.severities || current.severities
+                    ? { severities: { ...current.severities, ...clipboard.entry.severities } }
+                    : {}),
+                },
         }
       }),
     )

@@ -240,7 +240,8 @@
   min-width: 0;
 }
 
-/* The name itself is the drawer trigger. */
+/* The name itself is the drawer trigger. Full names always show — long ones
+   wrap to more lines instead of truncating (user asked for no ellipsis). */
 .device-name {
   font: inherit;
   font-weight: 500;
@@ -249,9 +250,8 @@
   border: none;
   padding: 0;
   cursor: pointer;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
   max-width: 240px;
   display: block;
   text-align: left;
