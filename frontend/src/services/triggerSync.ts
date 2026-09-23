@@ -457,10 +457,14 @@ function createLimiter(width: number) {
   }
 }
 
-// Serial on purpose: the notifexp backend mishandles concurrent writes on one
-// account ("MongooseError: Cannot set a document's session to a session that
-// has ended").
-const OPS_CONCURRENCY = 1
+// Low on purpose: the notifexp backend occasionally errors on concurrent
+// writes to one account ("MongooseError: Cannot set a document's session to
+// a session that has ended"). That error is transient and withRetry absorbs
+// it with backoff, so a small window is safe — it lets the awaited ref-save
+// of one create overlap the engine writes of others, which is what turns a
+// 10-minute 800-trigger run into minutes. Do not raise further without
+// watching the failure rate on a real account.
+const OPS_CONCURRENCY = 3
 
 /**
  * Engine writes occasionally fail transiently (the Mongoose session error

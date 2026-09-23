@@ -71,7 +71,11 @@ const bulkPolicy = () => ({
     .locator('.page-header-actions', { hasText: 'Triggers synced' })
     .waitFor({ timeout: 30000 })
   check('all creates executed', writes.filter((w) => w.method === 'POST').length === totalOps, writes.length)
-  check('strictly serial (max 1 in flight)', counters.notifexpMaxInFlight === 1, counters.notifexpMaxInFlight)
+  // Bounded concurrency (3): overlapping a create's awaited ref-save with
+  // other engine writes is the 10-minutes→minutes speedup; the cap stays
+  // low because the engine can error on concurrent same-account writes
+  // (transient, absorbed by withRetry).
+  check('write concurrency capped at 3', counters.notifexpMaxInFlight <= 3, counters.notifexpMaxInFlight)
   const unloadFree = await page.evaluate(
     () => window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
   )

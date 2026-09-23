@@ -532,4 +532,30 @@ const browser = await chromium.launch()
   await page.close()
 }
 
+// ---------------------------------------------------------------------------
+// Phase F — sanitizeTriggerText covers EVERY engine-rejected character, not
+// just dashes: sensor display names like "Vertical RMS Velocity (mm/s)"
+// carry a slash into title AND message (live "Invalid data" on FLVM_A2565).
+{
+  const page = await browser.newPage()
+  await stubPlatform(page)
+  await page.goto(`${BASE_URL}/?token=one-time`)
+  await page.getByTestId('inventory-table').waitFor({ timeout: 10000 })
+  const out = await page.evaluate(() =>
+    import('/src/services/triggers.ts').then((m) => ({
+      slash: m.sanitizeTriggerText('Vertical RMS Velocity (mm/s) (Warning) [FLVM_A2565]'),
+      squared: m.sanitizeTriggerText('Acceleration (m/s²)'),
+      degree: m.sanitizeTriggerText('Temp 30°C — high'),
+    })),
+  )
+  check(
+    'sensor-name slash sanitized in composed text',
+    out.slash === 'Vertical RMS Velocity (mm-s) (Warning) [FLVM_A2565]',
+    out.slash,
+  )
+  check('superscript two sanitized', out.squared === 'Acceleration (m-s2)', out.squared)
+  check('degree sign and dash sanitized', out.degree === 'Temp 30 deg C - high', out.degree)
+  await page.close()
+}
+
 await browser.close()

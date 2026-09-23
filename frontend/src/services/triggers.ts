@@ -49,15 +49,32 @@ export const N_TYPE = { once: 'borderCross', always: 'alwaysAlert' } as const
 export type NType = (typeof N_TYPE)[keyof typeof N_TYPE]
 
 /** Bump when the payload mapping changes → forces a re-sync for all. */
-export const TRIGGER_BUILDER_VERSION = 16
+export const TRIGGER_BUILDER_VERSION = 17
 
 /**
- * Outgoing trigger text: replace the em dash (and en dash) with an ASCII
- * hyphen. Applied to the title/message/description of the base and of every
- * escalation entry — the engine rejects U+2014 in them as "Invalid data".
- * Gated by the `sanitizeTriggerText` setting.
+ * Outgoing TITLE and MESSAGE text, for the base and every escalation entry:
+ * the engine rejects the em/en dash, "/", "²" and "°" in these fields as a
+ * bare "Invalid data". Gated by the `sanitizeTriggerText` setting.
  */
 export function sanitizeTriggerText(text: string): string {
+  if (!sanitizeTriggerTextEnabled()) return text
+  // Every character the engine is known to reject in title/message text.
+  // The slash matters beyond units: sensor DISPLAY NAMES can carry one
+  // ("Vertical RMS Velocity (mm/s)") and they are composed into both fields,
+  // so the unit map alone cannot make the text safe.
+  return text
+    .replace(/[—–/]/g, '-')
+    .replace(/²/g, '2')
+    .replace(/°/g, ' deg ')
+    .replace(/ {2,}/g, ' ')
+}
+
+/**
+ * The DESCRIPTION field is lenient (live triggers keep "/" there), so it
+ * only gets the dash mapping — the "(devID/channel/severity)" marker keeps
+ * its exact spelling.
+ */
+export function sanitizeDescriptionText(text: string): string {
   if (!sanitizeTriggerTextEnabled()) return text
   return text.replace(/[—–]/g, '-')
 }
@@ -283,7 +300,7 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
   const message = sanitizeTriggerText(
     `${channelName} crossed the ${severityWord} limit of ${limit} ${unitText} — above for more than ${baseDuration}`,
   )
-  const description = sanitizeTriggerText(
+  const description = sanitizeDescriptionText(
     `${channelName} above the ${severityWord} limit for more than ${baseDuration}. Auto-managed by CBM Trigger Management (${row.devID}/${channel}/${severity}) — do not edit manually.`,
   )
 
@@ -326,7 +343,7 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
       message: sanitizeTriggerText(
         `${channelName} still above the ${severityWord} limit of ${limit} ${unitText} — for more than ${levelDuration}`,
       ),
-      description: sanitizeTriggerText(
+      description: sanitizeDescriptionText(
         `${channelName} above the ${severityWord} limit for more than ${levelDuration} — escalation ${levelNumber}. Auto-managed by CBM Trigger Management (${row.devID}/${channel}/${severity}) — do not edit manually.`,
       ),
       messageType: 'createMessage',

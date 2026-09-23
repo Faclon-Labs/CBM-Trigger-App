@@ -62,6 +62,14 @@ node:zlib).
 | Read / toggle | `GET /account/notifexp/{id}` | **Non-idempotent**: FLIPS `state` and echoes the full doc. `setTriggerState` re-flips when needed. A deleted id answers 200 + `success:false`. |
 | Delete | `DELETE /account/notifexp/{id}` | Already-deleted ids can answer 500 — verified with a GET before rethrowing. |
 
+**Write concurrency:** the engine occasionally errors on concurrent writes to one
+account (`MongooseError: Cannot set a document's session to a session that has
+ended`) — transient, retried with backoff. Writes run **3 at a time**
+(`OPS_CONCURRENCY` in `services/triggerSync.ts`): each create still awaits its
+own ref-save (a closed tab can orphan at most the writes in flight), but that
+save now overlaps other engine writes instead of serialising behind them. Raise
+only while watching the failure rate on a real account.
+
 ### Trigger text character rules (title/message of base AND escalation)
 
 The engine rejects certain characters in trigger TITLE and MESSAGE — on the
@@ -80,9 +88,14 @@ The practical consequence is the UNITS, since they appear in messages:
 | dB | dB (unchanged) |
 
 `engineUnitLabel()` + `sanitizeTriggerText()` in `services/triggers.ts` apply
-this (em/en dash → `-`; unit map with a generic fallback for unknown units).
-`deviceData[0].unit` keeps the real unit — only composed text is transformed.
-Gated by the `sanitizeTriggerText` setting (default on).
+this (em/en dash + `/` → `-`, `²` → `2`, `°` → ` deg `; unit map with a
+generic fallback for unknown units). The full map matters beyond units:
+**sensor DISPLAY NAMES can carry the characters** — live "Invalid data" on
+FLVM_A2565 whose sensor is named `Vertical RMS Velocity (mm/s)`, composed
+into title AND message. `deviceData[0].unit` keeps the real unit and the
+DESCRIPTION keeps `/` (lenient field; `sanitizeDescriptionText` maps dashes
+only, preserving the `(devID/channel/severity)` marker). Gated by the
+`sanitizeTriggerText` setting (default on). Builder v17 re-syncs all.
 
 ### Escalation timing = COUNT OF BASE REPEATS (product-confirmed 2026-08-31)
 
