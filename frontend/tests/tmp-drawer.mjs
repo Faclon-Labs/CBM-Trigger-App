@@ -22,6 +22,11 @@ const savedConfig = {
       },
       temperature: { enabled: false, escalations: [{ afterMinutes: 10, recipients: ['devi@iosense.io'] }] },
     },
+    // Paste target with its own manual limit — a pasted policy must not
+    // touch it (limits are per-device, not part of the policy).
+    FLVM_A1811: {
+      velocity: { enabled: false, escalations: [], thresholdOverride: { warning: 9.9 } },
+    },
   },
 }
 
@@ -84,6 +89,13 @@ const row2Checked = await row('Drive Motor A1811')
   .locator('.status-cell input')
   .getAttribute('aria-checked')
 check('full paste applied enabled status', row2Checked === 'true', `aria-checked=${row2Checked}`)
+const pastedWarning = row('Drive Motor A1811').locator('.limit-cell-warning .limit-value')
+check(
+  "paste keeps the target's manual limit override",
+  (await pastedWarning.textContent())?.includes('9.9') === true &&
+    (await pastedWarning.evaluate((el) => el.classList.contains('limit-override'))),
+  await pastedWarning.textContent() ?? '',
+)
 
 // Channels + severities travel with the paste: on the target device Vijay
 // must still be mail-only and critical-only, not the both/both defaults.

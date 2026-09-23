@@ -265,6 +265,11 @@ export function InventoryPage() {
                   ...(clipboard.entry.base ? { base: clipboard.entry.base } : {}),
                   ...(clipboard.entry.channels ? { channels: clipboard.entry.channels } : {}),
                   ...(clipboard.entry.severities ? { severities: clipboard.entry.severities } : {}),
+                  // The TARGET's manual limits survive: overrides are
+                  // per-device values, never part of the copied policy.
+                  ...(current.thresholdOverride
+                    ? { thresholdOverride: current.thresholdOverride }
+                    : {}),
                 }
               : {
                   ...current,
@@ -370,11 +375,16 @@ export function InventoryPage() {
   ) => {
     applyBulk(
       entries.map(({ hasExplicitBase, ...item }) => {
-        if (hasExplicitBase) return item
         const current = getEntry(item.devID, item.sensor)
-        return isConfiguredBase(current.base)
-          ? { ...item, entry: { ...item.entry, base: current.base } }
+        // The sheet's limit columns are read-only reference data — the
+        // device's manual override must survive a trigger-config import.
+        const withOverride = current.thresholdOverride
+          ? { ...item, entry: { ...item.entry, thresholdOverride: current.thresholdOverride } }
           : item
+        if (hasExplicitBase) return withOverride
+        return isConfiguredBase(current.base)
+          ? { ...withOverride, entry: { ...withOverride.entry, base: current.base } }
+          : withOverride
       }),
     )
   }
