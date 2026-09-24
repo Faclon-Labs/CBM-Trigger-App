@@ -34,11 +34,14 @@ import { escalationTiming, sanitizeTriggerTextEnabled } from './appSettings'
  *            echoes the full stored document (the update flow's source;
  *            non-idempotent — setTriggerState re-flips when needed).
  *
- * escalationMatrix title/message/description reject the non-ASCII em dash
- * (U+2014) as a bare "Invalid data"; parentheses, brackets, "/" and ":" are
- * accepted, and top-level fields accept everything. See sanitizeMatrixText.
- * There is no occValue cap and no list endpoint — the app stores every id
- * it creates in cbmAlerts.triggers.
+ *   list:    GET /account/notifexp         → every trigger on the account
+ *            (see listTriggers — the one place to adjust if the platform's
+ *            list request turns out to be paged or shaped differently).
+ *
+ * Title and message text must be engine-safe (see sanitizeTriggerText).
+ * There is no occValue cap. The app stores every id it creates in
+ * cbmAlerts.triggers and can rebuild that map from the list: every
+ * managed document carries MANAGED_MARKER + its slot in the description.
  */
 
 /**
@@ -96,6 +99,141 @@ export function engineUnitLabel(unit: string): string {
   const mapped = UNIT_TEXT[unit]
   if (mapped) return mapped
   return unit.replace(/\//g, '-').replace(/²/g, '2').replace(/³/g, '3').replace(/°/g, 'deg ').trim()
+}
+
+/**
+ * Ownership marker written into every managed trigger's description,
+ * followed by the slot: "(devID/channel/severity)". Builders 15–16 wrote
+ * the slot with hyphens ("devID-channel-severity") because the description
+ * went through the full sanitizer then — parseManagedSlot accepts both.
+ */
+export const MANAGED_MARKER = 'Auto-managed by CBM Trigger Management'
+
+/** The fields of a listed engine document the app reads. */
+export interface EngineTriggerDoc {
+  _id: string
+  title?: string
+  description?: string
+  devID?: string
+  state?: string
+  deviceData?: { sensorId?: string; sensorName?: string; unit?: string }[]
+  leftExp?: string
+  tags?: string[]
+}
+
+export interface EngineTriggerList {
+  docs: EngineTriggerDoc[]
+  /** false when the response announced more documents than it returned. */
+  complete: boolean
+}
+
+interface ListResponse {
+  success?: boolean
+  data?: unknown
+  totalCount?: number
+}
+
+/**
+ * Every trigger on the account. null = the platform offers no usable list
+ * (404/400/405 or success:false) — callers then fall back to stored refs
+ * only. Network and 5xx errors propagate.
+ *
+ * EDIT HERE once the platform's own list request is captured: adjust the
+ * path/method/body and, if the response is paged, loop like findDevices
+ * (devices.ts) until `totalCount` is reached.
+ */
+export async function listTriggers(): Promise<EngineTriggerList | null> {
+  let response: ListResponse
+  try {
+    response = await api.get<ListResponse>('/account/notifexp')
+  } catch (cause) {
+    if (cause instanceof ApiError && [400, 404, 405].includes(cause.status)) return null
+    throw cause
+  }
+  if (!response?.success) return null
+  const raw = response.data
+  const inner = (raw as { data?: unknown } | null)?.data
+  const docs = Array.isArray(raw) ? raw : Array.isArray(inner) ? inner : null
+  if (!docs) return null
+  const announced = (raw as { totalCount?: unknown } | null)?.totalCount ?? response.totalCount
+  const total = typeof announced === 'number' ? announced : docs.length
+  return {
+    docs: docs.filter(
+      (d): d is EngineTriggerDoc =>
+        d != null && typeof d === 'object' && typeof (d as { _id?: unknown })._id === 'string',
+    ),
+    complete: docs.length >= total,
+  }
+}
+
+export interface ManagedSlot {
+  devID: string
+  sensor: CbmSensorKey
+  channel: string
+  severity: CbmLevel
+}
+
+/** Channel ids are unique across sensors, so the sensor follows from one. */
+export function sensorForChannel(channel: string): CbmSensorKey | null {
+  for (const sensor of Object.values(CBM_CONFIG.sensors)) {
+    if (sensor.sensorIds.includes(channel)) return sensor.key
+  }
+  return null
+}
+
+const MARKER_SLOT = new RegExp(
+  `${MANAGED_MARKER.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(?([^\\s()]+?)[/-](D\\d+)[/-](warning|critical)\\)?`,
+)
+const TITLE_SLOT = /\((Warning|Critical)\) \[([^\]\s]+)(?: (D\d+))?\]$/
+
+/**
+ * Which app slot a listed engine document belongs to, or null when the
+ * document is not one of ours. Ownership comes from the description
+ * marker; a description-less document is accepted only when its title has
+ * the app's exact shape AND it carries the app's 'hidden' tag. The slot is
+ * cross-checked against the document's structured fields — any
+ * disagreement means "not ours", never a guess.
+ */
+export function parseManagedSlot(doc: EngineTriggerDoc): ManagedSlot | null {
+  const description = doc.description ?? ''
+  let devID: string | undefined
+  let channel: string | undefined
+  let severity: CbmLevel | undefined
+  if (description.includes(MANAGED_MARKER)) {
+    const match = MARKER_SLOT.exec(description)
+    if (match) {
+      devID = match[1]
+      channel = match[2]
+      severity = match[3] as CbmLevel
+    }
+  } else if (description.trim() === '') {
+    const match = TITLE_SLOT.exec(doc.title ?? '')
+    if (!match || !doc.tags?.includes('hidden')) return null
+    severity = match[1].toLowerCase() as CbmLevel
+    devID = match[2]
+    channel = match[3]
+  } else {
+    return null
+  }
+  if (doc.devID) {
+    if (devID && doc.devID !== devID) return null
+    devID = doc.devID
+  }
+  const fromData = doc.deviceData?.[0]?.sensorId
+  const fromExp =
+    devID && doc.leftExp?.startsWith(`${devID}_`) ? doc.leftExp.slice(devID.length + 1) : undefined
+  const docChannel = fromData || fromExp
+  if (docChannel) {
+    if (channel && docChannel !== channel) return null
+    channel = docChannel
+  }
+  if (!severity) {
+    const match = /\((Warning|Critical)\)/.exec(doc.title ?? '')
+    if (match) severity = match[1].toLowerCase() as CbmLevel
+  }
+  if (!devID || !channel || !severity) return null
+  const sensor = sensorForChannel(channel)
+  return sensor ? { devID, sensor, channel, severity } : null
 }
 
 /** 1 → "1st", 2 → "2nd", 3 → "3rd", 4 → "4th"… (escalation email titles). */
@@ -301,7 +439,7 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
     `${channelName} crossed the ${severityWord} limit of ${limit} ${unitText} — above for more than ${baseDuration}`,
   )
   const description = sanitizeDescriptionText(
-    `${channelName} above the ${severityWord} limit for more than ${baseDuration}. Auto-managed by CBM Trigger Management (${row.devID}/${channel}/${severity}) — do not edit manually.`,
+    `${channelName} above the ${severityWord} limit for more than ${baseDuration}. ${MANAGED_MARKER} (${row.devID}/${channel}/${severity}) — do not edit manually.`,
   )
 
   const escalationMatrix: TriggerEscalationEntry[] = []
@@ -344,7 +482,7 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
         `${channelName} still above the ${severityWord} limit of ${limit} ${unitText} — for more than ${levelDuration}`,
       ),
       description: sanitizeDescriptionText(
-        `${channelName} above the ${severityWord} limit for more than ${levelDuration} — escalation ${levelNumber}. Auto-managed by CBM Trigger Management (${row.devID}/${channel}/${severity}) — do not edit manually.`,
+        `${channelName} above the ${severityWord} limit for more than ${levelDuration} — escalation ${levelNumber}. ${MANAGED_MARKER} (${row.devID}/${channel}/${severity}) — do not edit manually.`,
       ),
       messageType: 'createMessage',
       selectedContacts: levelContacts.resolved,

@@ -162,12 +162,97 @@ export const EVENT_CATEGORIES = [
  *                           same object to two pages to simulate one
  *                           platform account across a tab close/reopen.
  */
+// Server-populated fields a stored doc carries (a PUT body missing them
+// falls through to create-and-collide, like live).
+const serverFields = (id, body) => ({
+  devTypeID: 'ST65_VIBRATION_SENSOR',
+  orgHostName: 'iosense.io',
+  orgName: 'Faclon Labs',
+  added_by: 'user-1',
+  thresFactor: 0.98,
+  skipFlag: false,
+  flag: 0,
+  triggerCount: 0,
+  UTCintervals: [],
+  processedConditonParams: { m: 1, c: 0, min: 0, max: 20 },
+  devName: `dev ${body?.devID ?? id}`,
+  targetType: 'fixed',
+  mappedToWidget: false,
+  escalationType: 'occurrenceWithTill',
+  __v: 0,
+})
+
+let seededOrphans = 0
+/**
+ * Put an app-shaped trigger on the engine that the app holds NO reference
+ * to (an orphan). `marker: 'hyphen'` writes the builder-15/16 slot form
+ * ("devID-D35-warning"); `description: ''` makes a description-less doc.
+ */
+export function seedManagedTrigger(
+  engine,
+  {
+    devID,
+    channel = 'D35',
+    severity = 'warning',
+    sensorName = 'Velocity',
+    state = 'on',
+    marker = 'slash',
+    title,
+    description,
+    id,
+  },
+) {
+  const sev = severity === 'critical' ? 'Critical' : 'Warning'
+  const docId = id ?? `trg-orphan-${++seededOrphans}`
+  const slot = marker === 'hyphen' ? `${devID}-${channel}-${severity}` : `${devID}/${channel}/${severity}`
+  const body = {
+    deviceData: [{ sensorId: channel, sensorName, unit: 'mm/s' }],
+    devID,
+    title: title ?? `${sensorName} (${sev}) [${devID}]`,
+    customShow: `1*${devID}_${channel}+0`,
+    leftExp: `${devID}_${channel}`,
+    operator: 2,
+    rightExp: 4.5,
+    rightExpType: 'number',
+    message: `${sensorName} crossed the ${severity} limit of 4.5 mm-s - above for more than 30 minutes`,
+    messageType: 'createMessage',
+    description:
+      description ??
+      `${sensorName} above the ${severity} limit for more than 30 minutes. Auto-managed by CBM Trigger Management (${slot}) - do not edit manually.`,
+    checkRange: false,
+    checkCustomRange: false,
+    occValue: 180,
+    nType: 'borderCross',
+    soundAlarmConfig: { active: false, alarmTone: 'assets/sounds/alarm.mp3', alarmDurationInSec: 30 },
+    scope: { [`${devID}_${channel}`]: '0' },
+    type: 1,
+    condition: 'Processed Reading g 4.5',
+    selectedContacts: [],
+    intervals: [],
+    timezone: 'Asia/Calcutta',
+    eventTags: [],
+    tags: ['hidden'],
+    activeEscalation: false,
+    escalationMatrix: [],
+  }
+  engine.liveTitles.set(docId, body.title)
+  engine.liveStates.set(docId, state)
+  engine.liveDocs.set(docId, { ...body, ...serverFields(docId, body), _id: docId, state })
+  return docId
+}
+
 export async function stubPlatform(
   page,
   {
     alertConfig = null,
     /** Seed the CBM limits doc (devID → sensor → {warning, critical}). */
     limitsConfig = null,
+    /** GET /account/notifexp (bare) lists live docs; false = "no endpoint". */
+    listTriggers = true,
+    /** Make the AISDK main-doc save fail: { times: n | 'always', status? }. */
+    userConfigFail = null,
+    /** Orphan specs for seedManagedTrigger, applied before the page loads. */
+    seedTriggers = [],
     onSave = null,
     onTriggerWrite = null,
     notifexpDelayMs = 0,
@@ -205,28 +290,17 @@ export async function stubPlatform(
     /** Writes of the AISDK_CBM_LIMITS doc (latest content in lastLimits). */
     limitSaves: 0,
     lastLimits: limitsConfig,
+    /** Bare-list requests (never counted as engine writes). */
+    lists: 0,
+    userConfigFailures: 0,
+    /** Change the save-failure switch mid-test ("fix the save"). */
+    setUserConfigFail: (next) => {
+      userConfigFail = next
+    },
   }
   /** Live trigger titles by id (duplicate-title simulation). */
   const { liveTitles, liveStates, liveDocs } = engine
-  // Server-populated fields a stored doc carries (a PUT body missing them
-  // falls through to create-and-collide, like live).
-  const serverFields = (id, body) => ({
-    devTypeID: 'ST65_VIBRATION_SENSOR',
-    orgHostName: 'iosense.io',
-    orgName: 'Faclon Labs',
-    added_by: 'user-1',
-    thresFactor: 0.98,
-    skipFlag: false,
-    flag: 0,
-    triggerCount: 0,
-    UTCintervals: [],
-    processedConditonParams: { m: 1, c: 0, min: 0, max: 20 },
-    devName: `dev ${body?.devID ?? id}`,
-    targetType: 'fixed',
-    mappedToWidget: false,
-    escalationType: 'occurrenceWithTill',
-    __v: 0,
-  })
+  for (const spec of seedTriggers) seedManagedTrigger(engine, spec)
   await page.route('**/iosense-api/retrieve-sso-token/**', (r) =>
     r.fulfill({
       contentType: 'application/json',
@@ -293,6 +367,23 @@ export async function stubPlatform(
   }
   await page.route('**/iosense-api/account/userConfig**', (r) => {
     const body = r.request().postDataJSON()
+    if (
+      body?.configType !== 'AISDK_CBM_LIMITS' &&
+      userConfigFail &&
+      (userConfigFail.times === 'always' || userConfigFail.times > 0)
+    ) {
+      if (userConfigFail.times !== 'always') {
+        userConfigFail = { ...userConfigFail, times: userConfigFail.times - 1 }
+      }
+      counters.userConfigFailures++
+      // Mirrors the live 413: an HTML error page, not JSON.
+      r.fulfill({
+        status: userConfigFail.status ?? 413,
+        contentType: 'text/html',
+        body: '<html><body><h1>413 Request Entity Too Large</h1></body></html>',
+      })
+      return
+    }
     if (body?.config?.cbmAlerts != null) {
       body.config.cbmAlerts = unpackBlob(body.config.cbmAlerts)
     }
@@ -317,6 +408,23 @@ export async function stubPlatform(
   // Trigger engine: POST = create, DELETE by id. Tracks in-flight overlap so
   // suites can prove the app writes strictly one at a time.
   await page.route('**/iosense-api/account/notifexp**', (r) => {
+    const method = r.request().method()
+    // Bare GET = the list endpoint (read, never an engine write).
+    if (method === 'GET' && /\/notifexp\/?$/.test(new URL(r.request().url()).pathname)) {
+      counters.lists++
+      r.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify(
+          listTriggers
+            ? {
+                success: true,
+                data: [...liveDocs.values()].map((d) => ({ ...d, state: liveStates.get(d._id) ?? 'on' })),
+              }
+            : { success: false },
+        ),
+      })
+      return
+    }
     counters.notifexp++
     counters.notifexpInFlight++
     counters.notifexpMaxInFlight = Math.max(counters.notifexpMaxInFlight, counters.notifexpInFlight)
@@ -328,7 +436,6 @@ export async function stubPlatform(
       if (notifexpDelayMs > 0) setTimeout(respond, notifexpDelayMs)
       else respond()
     }
-    const method = r.request().method()
     if (method === 'DELETE') {
       const id = r.request().url().split('/').pop()
       liveStates.delete(id)

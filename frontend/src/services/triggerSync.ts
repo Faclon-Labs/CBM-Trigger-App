@@ -24,8 +24,14 @@ import {
   currentTimezone,
   deleteTrigger,
   setTriggerState,
+  listTriggers,
+  parseManagedSlot,
+  MANAGED_MARKER,
   TRIGGER_GONE,
   TRIGGER_BUILDER_VERSION,
+  type EngineTriggerDoc,
+  type EngineTriggerList,
+  type ManagedSlot,
   type TriggerPayload,
 } from './triggers'
 import { api, ApiError } from './iosense/api'
@@ -36,8 +42,11 @@ import { api, ApiError } from './iosense/api'
  * Desired state = one trigger per enabled device+sensor policy (with a
  * configured base recipient) × live channel on the device × severity with a
  * finite effective limit. Stored trigger ids + config hashes live in
- * cbmAlerts.triggers, so unchanged slots cost zero network calls and there
- * is no dependency on a (non-existent) trigger list endpoint.
+ * cbmAlerts.triggers, so unchanged slots cost zero network calls. That map
+ * is a CACHE, not the source of truth: every managed document carries its
+ * slot in the description, so refs are rebuilt from the engine's list
+ * (reconcileRefs) at load and before any run that would create — a trigger
+ * that already exists is adopted, never collided with.
  *
  * Runs as a module singleton AFTER each successful config save (never on
  * load): single-flight with a dirty flag — edits made mid-run schedule a
@@ -59,6 +68,14 @@ export interface TriggerSyncState {
   warnings: string[]
   /** Engine calls that failed last run (retried on the next save). */
   failedOps: number
+  /** Informational rows (adoptions, untouched app triggers) — not issues. */
+  notes: string[]
+  /** Refs restored from documents found on the engine (load or last run). */
+  adopted: number
+  /** Set when the last run stopped early because refs could not be saved. */
+  halted: string | null
+  /** Engine writes skipped because of that halt. */
+  skippedOps: number
   lastSyncAt: number | null
 }
 
@@ -83,10 +100,13 @@ interface ConfigBridge {
   getLatestConfig: () => CbmAlertConfig
   /**
    * Persist ref changes (merged into live config + quiet-saved). Resolves
-   * when the save lands — the sync AWAITS this after a create so a tab
-   * closed mid-run cannot leave an untracked trigger behind.
+   * when the save LANDS and rejects when it cannot — the sync awaits this
+   * after every create and halts on rejection, so a tab closed mid-run can
+   * leave at most the in-flight writes untracked. `persist: false` merges
+   * into memory only (load-time adoption must not write anything); an
+   * empty update list with `persist: true` forces a save of what is held.
    */
-  applyTriggerRefs: (updates: TriggerRefUpdate[]) => Promise<void>
+  applyTriggerRefs: (updates: TriggerRefUpdate[], options?: { persist?: boolean }) => Promise<void>
 }
 
 interface DesiredTrigger {
@@ -121,6 +141,10 @@ let state: TriggerSyncState = {
   pendingOps: 0,
   warnings: [],
   failedOps: 0,
+  notes: [],
+  adopted: 0,
+  halted: null,
+  skippedOps: 0,
   lastSyncAt: null,
 }
 const listeners = new Set<(state: TriggerSyncState) => void>()
@@ -438,6 +462,181 @@ async function fetchLastValues(
 }
 
 // ---------------------------------------------------------------------------
+// Engine reconciliation: rebuild refs from what actually exists
+
+const slotKeyOf = (s: { devID: string; sensor: string; channel: string; severity: string }) =>
+  `${s.devID}|${s.sensor}|${s.channel}|${s.severity}`
+
+export interface PurgeTarget {
+  devID: string
+  sensor: CbmSensorKey
+  channel: string
+  severity: CbmLevel
+  id: string
+}
+
+export interface EngineReconciliation {
+  /** Adopted refs: a slot's ref set to the engine document found for it. */
+  updates: TriggerRefUpdate[]
+  /** Surplus managed documents for slots that keep another one. */
+  purge: PurgeTarget[]
+  adopted: number
+  /** Managed documents for slots without a policy — left untouched. */
+  unmanaged: number
+  notes: string[]
+}
+
+/**
+ * Pure: match the engine's documents to app slots and decide which refs to
+ * adopt. Only slots with a policy (desiredKeys) are adopted — a managed
+ * document whose policy is gone is reported, not adopted, because adopting
+ * it would make the next run delete it, and the policy may have been lost
+ * to a config overwrite rather than removed on purpose. Refs are never
+ * cleared here (a scoped or partial list must not wipe them); a ref whose
+ * document is gone is handled per op via TRIGGER_GONE. The hash of an
+ * adopted ref is '' so the next run brings the document in line with one
+ * in-place update.
+ */
+export function reconcileRefs(
+  config: CbmAlertConfig,
+  list: EngineTriggerList,
+  desiredKeys: Set<string>,
+): EngineReconciliation {
+  const listed = new Set(list.docs.map((doc) => doc._id))
+  const groups = new Map<string, { slot: ManagedSlot; docs: EngineTriggerDoc[] }>()
+  for (const doc of list.docs) {
+    const slot = parseManagedSlot(doc)
+    if (!slot) continue
+    const key = slotKeyOf(slot)
+    const group = groups.get(key) ?? { slot, docs: [] }
+    group.docs.push(doc)
+    groups.set(key, group)
+  }
+  const stored = config.triggers ?? {}
+  const updates: TriggerRefUpdate[] = []
+  const purge: PurgeTarget[] = []
+  let adopted = 0
+  let unmanaged = 0
+  for (const { slot, docs } of groups.values()) {
+    const key = slotKeyOf(slot)
+    const ref = stored[slot.devID]?.[slot.sensor]?.[slot.channel]?.[slot.severity]
+    // A stored ref the list confirms stays authoritative.
+    const keptId = ref && listed.has(ref.id) ? ref.id : null
+    if (!keptId && !desiredKeys.has(key)) {
+      unmanaged += docs.length
+      continue
+    }
+    // ObjectIds sort by creation time: the oldest has been alerting longest.
+    const ordered = [...docs].sort((a, b) => (a._id < b._id ? -1 : a._id > b._id ? 1 : 0))
+    const keep = keptId ?? ordered[0]._id
+    if (!keptId) {
+      const doc = ordered[0]
+      updates.push({ ...slot, ref: { id: doc._id, hash: '', state: doc.state === 'off' ? 'off' : 'on' } })
+      adopted++
+    }
+    if (desiredKeys.has(key)) {
+      for (const doc of ordered) if (doc._id !== keep) purge.push({ ...slot, id: doc._id })
+    }
+  }
+  const notes: string[] = []
+  if (adopted > 0) {
+    notes.push(
+      `Adopted ${adopted} existing trigger${adopted === 1 ? '' : 's'} from the platform — references restored, nothing re-created`,
+    )
+  }
+  if (purge.length > 0) {
+    notes.push(
+      `${purge.length} duplicate app trigger${purge.length === 1 ? '' : 's'} found on the platform — removed on sync`,
+    )
+  }
+  if (unmanaged > 0) {
+    notes.push(
+      `${unmanaged} app-created trigger${unmanaged === 1 ? '' : 's'} exist for devices without a policy — left untouched`,
+    )
+  }
+  return { updates, purge, adopted, unmanaged, notes }
+}
+
+let engineIndex: { list: EngineTriggerList | null; at: number } | null = null
+let engineIndexInFlight: Promise<EngineTriggerList | null> | null = null
+/** Refs adopted at load live in memory until the next run saves them. */
+let unpersistedAdoptions = false
+/** Adoptions made at load — reported by the run that persists them. */
+let loadAdopted = 0
+let loadNotes: string[] = []
+
+/** The engine's document list, cached per session; one request in flight at a time. */
+async function loadEngineIndex(options: {
+  maxAgeMs: number
+  force?: boolean
+}): Promise<EngineTriggerList | null> {
+  if (!options.force && engineIndex && Date.now() - engineIndex.at <= options.maxAgeMs) {
+    return engineIndex.list
+  }
+  engineIndexInFlight ??= listTriggers()
+    .then((list) => {
+      engineIndex = { list, at: Date.now() }
+      return list
+    })
+    .finally(() => {
+      engineIndexInFlight = null
+    })
+  return engineIndexInFlight
+}
+
+/**
+ * List the engine and adopt what belongs to configured slots. With
+ * `persist: true` the adopted refs are saved before returning (and the
+ * save's failure propagates); with `persist: false` they stay in memory.
+ */
+async function reconcileRefsWithEngine(
+  configBridge: ConfigBridge,
+  context: SyncContext,
+  categories: Map<string, string>,
+  options: { persist: boolean; maxAgeMs: number; force?: boolean },
+  warnings: string[],
+  notes: string[],
+): Promise<{ purge: PurgeTarget[]; adopted: number }> {
+  let list: EngineTriggerList | null
+  try {
+    list = await loadEngineIndex(options)
+  } catch (cause) {
+    warnings.push(
+      `Could not list the platform's triggers (${cause instanceof Error ? cause.message : String(cause)}) — existing triggers cannot be adopted this time`,
+    )
+    return { purge: [], adopted: 0 }
+  }
+  if (!list) return { purge: [], adopted: 0 }
+  const config = configBridge.getLatestConfig()
+  const { desired } = computeDesiredTriggers(config, context.rows, context.contacts, categories)
+  const result = reconcileRefs(config, list, new Set(desired.map(slotKeyOf)))
+  notes.push(...result.notes)
+  if (result.updates.length > 0) {
+    await configBridge.applyTriggerRefs(result.updates, { persist: options.persist })
+    unpersistedAdoptions = !options.persist
+  } else if (options.persist && unpersistedAdoptions) {
+    await configBridge.applyTriggerRefs([], { persist: true })
+    unpersistedAdoptions = false
+  }
+  return { purge: result.purge, adopted: result.adopted }
+}
+
+function humanizeSaveError(cause: unknown): string {
+  if (cause instanceof ApiError) {
+    if (cause.status === 413) return 'configuration document too large (HTTP 413)'
+    if (cause.status === 0) return 'network error'
+    return `HTTP ${cause.status} saving the configuration`
+  }
+  return cause instanceof Error ? cause.message : String(cause)
+}
+
+function haltWarning(skipped: number, reason: string): string {
+  return skipped > 0
+    ? `${skipped} trigger update${skipped === 1 ? ' was' : 's were'} not applied: the app could not save trigger references (${reason}) — fix the save, then Sync again`
+    : `Trigger references could not be saved (${reason}) — the last writes are held in memory; fix the save, then Sync again`
+}
+
+// ---------------------------------------------------------------------------
 // Reconcile
 
 function createLimiter(width: number) {
@@ -501,10 +700,16 @@ type SyncOp =
   /** Only the on/off state differs → one toggle GET. */
   | { kind: 'toggle'; slot: DesiredTrigger; id: string; hash: string }
   | { kind: 'delete'; devID: string; sensor: CbmSensorKey; channel: string; severity: CbmLevel; id: string }
+  /** Surplus managed document for a slot that keeps another one. */
+  | { kind: 'purge'; devID: string; sensor: CbmSensorKey; channel: string; severity: CbmLevel; id: string }
 
 interface RunSummary {
   warnings: string[]
+  notes: string[]
   failedOps: number
+  adopted: number
+  halted: string | null
+  skippedOps: number
 }
 
 /**
@@ -581,18 +786,64 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
     await resolveEventCategoryIds(),
     categoryWarnings,
   )
-  const { ops, warnings } = computeSyncOps(config, rows, contacts, categories)
-  warnings.unshift(...categoryWarnings)
+  // Adoptions made at load (memory only) become durable in this run, so
+  // they count as this run's adoptions.
+  const notes: string[] = loadNotes
+  const preWarnings: string[] = []
+  let adopted = loadAdopted
+  loadAdopted = 0
+  loadNotes = []
+  let purge: PurgeTarget[] = []
+  // List the engine before any run that would CREATE (or the session's
+  // first run): a slot whose document already exists is adopted instead of
+  // collided with. Runs that only update/toggle skip the list.
+  const pre = computeSyncOps(config, rows, contacts, categories)
+  const needsList = engineIndex === null || pre.ops.some((op) => op.kind === 'create')
+  try {
+    if (needsList) {
+      const engine = await reconcileRefsWithEngine(
+        configBridge,
+        context,
+        categories,
+        { persist: true, maxAgeMs: 0, force: true },
+        preWarnings,
+        notes,
+      )
+      adopted += engine.adopted
+      purge = engine.purge
+    } else if (unpersistedAdoptions) {
+      // Refs adopted at load were kept in memory only — make them durable
+      // before the engine is touched.
+      await configBridge.applyTriggerRefs([], { persist: true })
+      unpersistedAdoptions = false
+    }
+  } catch (cause) {
+    // The pre-flight save failed: nothing has been written to the engine
+    // yet, and nothing will be until saves work again.
+    const reason = humanizeSaveError(cause)
+    return {
+      warnings: [haltWarning(pre.ops.length, reason), ...categoryWarnings, ...preWarnings],
+      notes,
+      failedOps: 0,
+      adopted,
+      halted: reason,
+      skippedOps: pre.ops.length,
+    }
+  }
+  const diff = computeSyncOps(configBridge.getLatestConfig(), rows, contacts, categories)
+  const warnings = diff.warnings
+  warnings.unshift(...categoryWarnings, ...preWarnings)
+  const ops: SyncOp[] = [...diff.ops, ...purge.map((target) => ({ kind: 'purge' as const, ...target }))]
 
   if (ops.length === 0) {
-    return { warnings, failedOps: 0 }
+    return { warnings, notes, failedOps: 0, adopted, halted: null, skippedOps: 0 }
   }
 
   // One batched last-value call for every slot being written.
   const pairKeys = new Set<string>()
   const pairs: { devID: string; sensor: string }[] = []
   for (const op of ops) {
-    if (op.kind === 'delete' || op.kind === 'toggle') continue
+    if (op.kind === 'delete' || op.kind === 'toggle' || op.kind === 'purge') continue
     const key = `${op.slot.devID}|${op.slot.channel}`
     if (!pairKeys.has(key)) {
       pairKeys.add(key)
@@ -608,6 +859,35 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
   const refBuffer: TriggerRefUpdate[] = []
   const flushRefs = (): Promise<void> =>
     refBuffer.length > 0 ? configBridge.applyTriggerRefs(refBuffer.splice(0)) : Promise.resolve()
+  // Halt: once a ref save fails, every op still queued returns untouched —
+  // creating triggers whose ids cannot be stored is how orphans are made.
+  let halted: string | null = null
+  let skippedOps = 0
+  let adoptedInRun = 0
+  const haltOn = (cause: unknown) => {
+    if (!halted) halted = humanizeSaveError(cause)
+  }
+  // Duplicate-title collisions re-list once per run (shared across the
+  // concurrent ops) and adopt the managed document for the slot.
+  let collisionIndex: Promise<EngineTriggerList | null> | null = null
+  const adoptCollision = async (slot: DesiredTrigger, title: string): Promise<EngineTriggerDoc | null> => {
+    collisionIndex ??= loadEngineIndex({ maxAgeMs: 0, force: true }).catch(() => null)
+    const list = await collisionIndex
+    if (!list) return null
+    const key = slotKeyOf(slot)
+    const bySlot = list.docs.filter((doc) => {
+      const parsed = parseManagedSlot(doc)
+      return parsed != null && slotKeyOf(parsed) === key
+    })
+    const pool =
+      bySlot.length > 0
+        ? bySlot
+        : list.docs.filter(
+            (doc) => doc.title === title && (doc.description ?? '').includes(MANAGED_MARKER),
+          )
+    if (pool.length === 0) return null
+    return [...pool].sort((a, b) => (a._id < b._id ? -1 : a._id > b._id ? 1 : 0))[0]
+  }
 
   await Promise.all(
     ops.map((op) =>
@@ -616,6 +896,14 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
         // — its "Invalid data" response names no field.
         let lastBuiltPayload: unknown
         try {
+          if (halted) {
+            skippedOps++
+            return
+          }
+          if (op.kind === 'purge') {
+            await withRetry(() => deleteTrigger(op.id))
+            return
+          }
           if (op.kind === 'delete') {
             await withRetry(() => deleteTrigger(op.id))
             refBuffer.push({
@@ -684,14 +972,12 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
           // rejects, so the body has to be logged alongside the error.
           lastBuiltPayload = built.payload
           warnings.push(...built.warnings)
-          // Duplicate-title = an unmanaged orphan of OURS (titles embed the
-          // devID): never "work around" it by creating a second alerting
-          // trigger — surface the cleanup instead. There is no list/lookup
-          // endpoint, so the id cannot be recovered; the trigger has to go
-          // through the platform's own page.
+          // Duplicate title with nothing of ours to adopt = a trigger somebody
+          // made by hand with the app's title. Never "work around" it by
+          // creating a second alerting trigger — surface the cleanup.
           const orphanWarning = () =>
             warnings.push(
-              `${slot.row.devName} ${slot.channel} ${slot.severity}: a trigger titled "${built.payload.title}" already exists on the platform but this app holds no reference to it (usually a sync interrupted right after it was created) — delete it on the platform's trigger page, then sync again`,
+              `${slot.row.devName} ${slot.channel} ${slot.severity}: a trigger titled "${built.payload.title}" exists on the platform but is not managed by this app — rename or delete it on the platform's trigger page, then sync again`,
             )
           // Content change: in-place GET + PUT + state restore — the id
           // stays stable and nothing is deleted. Fall back to DELETE +
@@ -719,7 +1005,32 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
           } catch (cause) {
             const message = cause instanceof Error ? cause.message : String(cause)
             const duplicate = /already exists/i.test(message)
-            if (duplicate) orphanWarning()
+            if (duplicate) {
+              const found = await adoptCollision(slot, built.payload.title)
+              if (found) {
+                // Ours — take it over in place (id stable) and bring its
+                // content in line, exactly like a stored ref would be.
+                await withRetry(() => updateTrigger(found._id, built.payload, slot.state))
+                refBuffer.push({
+                  devID: slot.devID,
+                  sensor: slot.sensor,
+                  channel: slot.channel,
+                  severity: slot.severity,
+                  ref: { id: found._id, hash: slot.hash, state: slot.state },
+                })
+                try {
+                  await flushRefs()
+                } catch (flushCause) {
+                  haltOn(flushCause)
+                }
+                adoptedInRun++
+                notes.push(
+                  `${slot.row.devName} ${slot.channel} ${slot.severity}: adopted the existing trigger "${built.payload.title}" and updated it`,
+                )
+                return
+              }
+              orphanWarning()
+            }
             if (updateFellBack) {
               // The old trigger is gone — drop the ref so the next pass
               // retries this slot as a plain create.
@@ -746,10 +1057,15 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
             severity: slot.severity,
             ref: { id, hash: slot.hash, state: slot.state },
           })
-          // Persist the new id NOW and wait for it: everything before this
-          // point is already durable, so a tab closed mid-run can orphan at
-          // most the single write still in flight — never a batch of ten.
-          await flushRefs()
+          // Persist the new id NOW and wait for it. A failed save halts the
+          // run: this id is held in memory (and the document stays
+          // adoptable from the engine's list), but nothing more is created
+          // until refs can be saved again.
+          try {
+            await flushRefs()
+          } catch (flushCause) {
+            haltOn(flushCause)
+          }
         } catch (cause) {
           failedOps++
           // Already reported with a specific, actionable message.
@@ -757,7 +1073,7 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
           // The engine's "Invalid data" names no field, so print the exact
           // body it refused — as a string, because the console collapses
           // objects and hides the useful fields behind "…".
-          if (op.kind !== 'delete') {
+          if (op.kind !== 'delete' && op.kind !== 'purge') {
             const p = lastBuiltPayload as TriggerPayload | undefined
             console.error(
               `[cbm] engine rejected ${op.kind}: ${cause instanceof Error ? cause.message : String(cause)}\n` +
@@ -772,12 +1088,14 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
           const what =
             op.kind === 'delete'
               ? `delete trigger ${op.id}`
-              : `${op.kind} trigger for ${op.slot.devID} ${op.slot.channel} ${op.slot.severity}`
+              : op.kind === 'purge'
+                ? `remove duplicate trigger ${op.id}`
+                : `${op.kind} trigger for ${op.slot.devID} ${op.slot.channel} ${op.slot.severity}`
           // The engine's "Invalid data" is opaque — when the slot had no
           // resolvable event category, that is the most likely cause and
           // the fix (create the category in ENMS) is worth spelling out.
           const hint =
-            op.kind !== 'delete' && op.slot.categoryId == null
+            op.kind !== 'delete' && op.kind !== 'purge' && op.slot.categoryId == null
               ? ` (no event category matched "${eventCategoryNames(op.slot.sensor, op.slot.severity)[0]}" on this account — create it in ENMS)`
               : ''
           warnings.push(
@@ -789,7 +1107,7 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
           // Batch the rest (update / toggle / delete refs): those ids are
           // already stored, so losing the buffer costs a re-check, never an
           // untracked trigger. Creates flushed themselves above.
-          if (refBuffer.length >= REF_FLUSH_EVERY) void flushRefs()
+          if (refBuffer.length >= REF_FLUSH_EVERY) flushRefs().catch(haltOn)
         }
       }),
     ),
@@ -798,9 +1116,14 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
   // ALWAYS persist what succeeded — a created id that isn't stored would be
   // an orphaned engine trigger the app can never manage again. Awaited so
   // the run only reports "synced" once its refs are durable.
-  await flushRefs()
+  try {
+    await flushRefs()
+  } catch (cause) {
+    haltOn(cause)
+  }
+  if (halted) warnings.push(haltWarning(skippedOps, halted))
 
-  return { warnings, failedOps }
+  return { warnings, notes, failedOps, adopted: adopted + adoptedInRun, halted, skippedOps }
 }
 
 /** Leaving mid-run would abandon queued engine writes — warn first. */
@@ -823,11 +1146,15 @@ async function run(): Promise<void> {
       try {
         const summary = await reconcile(ctx, bridge)
         setState({
-          status: summary.failedOps > 0 ? 'error' : 'synced',
+          status: summary.failedOps > 0 || summary.halted ? 'error' : 'synced',
           progress: null,
           pendingOps: 0,
           warnings: summary.warnings,
           failedOps: summary.failedOps,
+          notes: summary.notes,
+          adopted: summary.adopted,
+          halted: summary.halted,
+          skippedOps: summary.skippedOps,
           lastSyncAt: Date.now(),
         })
       } catch (cause) {
@@ -837,6 +1164,10 @@ async function run(): Promise<void> {
           pendingOps: 0,
           warnings: [cause instanceof Error ? cause.message : String(cause)],
           failedOps: 0,
+          notes: [],
+          adopted: 0,
+          halted: null,
+          skippedOps: 0,
           lastSyncAt: Date.now(),
         })
       }
@@ -880,10 +1211,35 @@ async function maybeDetectPending(): Promise<void> {
   }
   if (seq !== detectSeq || running || hasEverSynced || !ctx) return
 
+  // Adopt what already exists on the engine — in memory only: opening the
+  // app never writes, not even the config. The refs ride along with the
+  // next save or run.
+  const notes: string[] = []
+  let adopted = 0
+  let purgeCount = 0
+  try {
+    const engine = await reconcileRefsWithEngine(
+      bridge,
+      ctx,
+      categories,
+      { persist: false, maxAgeMs: 60_000 },
+      [],
+      notes,
+    )
+    adopted = engine.adopted
+    purgeCount = engine.purge.length
+    loadAdopted += engine.adopted
+    loadNotes = [...loadNotes, ...notes]
+  } catch {
+    // A failed list never surfaces as an error on load.
+  }
+  if (seq !== detectSeq || running || hasEverSynced || !ctx) return
+
   const { ops } = computeSyncOps(bridge.getLatestConfig(), ctx.rows, ctx.contacts, categories)
-  if (ops.length > 0) {
-    setState({ status: 'pending', pendingOps: ops.length })
+  const pendingOps = ops.length + purgeCount
+  if (pendingOps > 0) {
+    setState({ status: 'pending', pendingOps, adopted, notes })
   } else if (state.status === 'pending') {
-    setState({ status: 'idle', pendingOps: 0 })
+    setState({ status: 'idle', pendingOps: 0, adopted: 0, notes: [] })
   }
 }

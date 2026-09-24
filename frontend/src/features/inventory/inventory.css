@@ -1224,6 +1224,17 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
   line-height: 1.45;
 }
 
+/* Informational rows (adopted triggers, untouched counts) sit above the
+   issues with a calm accent rail instead of the warning tone. */
+.sync-issues-row--note {
+  border-left: 3px solid var(--tone-positive);
+  padding-left: var(--spacing-8, 8px);
+}
+
+.sync-issues-row--note .sync-issues-detail {
+  color: var(--text-default-secondary);
+}
+
 .sync-issues-row + .sync-issues-row {
   border-top: 1px solid var(--color-border-secondary, #eef0f4);
 }

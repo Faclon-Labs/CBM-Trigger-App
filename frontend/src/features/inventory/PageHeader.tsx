@@ -92,14 +92,19 @@ function TriggerSyncStatus({ onRetry }: { onRetry: () => void }) {
       >
         <SyncChip
           tone="warning"
-          label={`${state.pendingOps} trigger update${state.pendingOps === 1 ? '' : 's'} pending — Sync now`}
+          label={`${state.pendingOps} trigger update${state.pendingOps === 1 ? '' : 's'} pending — Sync now${
+            state.adopted > 0 ? ` · ${state.adopted} existing adopted` : ''
+          }`}
         />
       </button>
     )
   }
   if (state.status === 'error') {
-    const label =
-      state.failedOps > 0
+    // A halt is not a batch of failures: nothing was written past the point
+    // where refs stopped saving, so the label says exactly that.
+    const label = state.halted
+      ? 'Sync paused — references not saved'
+      : state.failedOps > 0
         ? `${state.failedOps} trigger update${state.failedOps === 1 ? '' : 's'} failed`
         : 'Trigger sync failed'
     return (
@@ -107,20 +112,33 @@ function TriggerSyncStatus({ onRetry }: { onRetry: () => void }) {
         tone="error"
         label={label}
         warnings={state.warnings}
+        notes={state.notes}
         onRetry={onRetry}
       />
     )
   }
+  const adoptedText = state.adopted > 0 ? ` · ${state.adopted} adopted` : ''
   if (state.warnings.length > 0) {
     return (
       <SyncIssuesDisclosure
         tone="warning"
-        label={`Triggers synced · ${state.warnings.length} warning${state.warnings.length === 1 ? '' : 's'}`}
+        label={`Triggers synced · ${state.warnings.length} warning${state.warnings.length === 1 ? '' : 's'}${adoptedText}`}
         warnings={state.warnings}
+        notes={state.notes}
       />
     )
   }
-  return <SyncChip tone="positive" label="Triggers synced" />
+  if (state.notes.length > 0) {
+    return (
+      <SyncIssuesDisclosure
+        tone="positive"
+        label={`Triggers synced${adoptedText || ` · ${state.notes.length} note${state.notes.length === 1 ? '' : 's'}`}`}
+        warnings={[]}
+        notes={state.notes}
+      />
+    )
+  }
+  return <SyncChip tone="positive" label={`Triggers synced${adoptedText}`} />
 }
 
 /**
@@ -132,11 +150,14 @@ function SyncIssuesDisclosure({
   tone,
   label,
   warnings,
+  notes = [],
   onRetry,
 }: {
-  tone: 'error' | 'warning'
+  tone: 'error' | 'warning' | 'positive'
   label: string
   warnings: string[]
+  /** Informational rows (adoptions…) rendered before the issues. */
+  notes?: string[]
   onRetry?: () => void
 }) {
   const [open, setOpen] = useState(false)
@@ -167,6 +188,7 @@ function SyncIssuesDisclosure({
           <div className="sync-issues-head">
             <span>
               {warnings.length} issue{warnings.length === 1 ? '' : 's'}
+              {notes.length > 0 ? ` · ${notes.length} note${notes.length === 1 ? '' : 's'}` : ''}
             </span>
             {onRetry && (
               <Button
@@ -180,6 +202,17 @@ function SyncIssuesDisclosure({
             )}
           </div>
           <ul className="sync-issues-list">
+            {notes.map((note, index) => {
+              const splitAt = note.indexOf(': ')
+              const slot = splitAt > 0 ? note.slice(0, splitAt) : null
+              const detail = splitAt > 0 ? note.slice(splitAt + 2) : note
+              return (
+                <li key={`note-${index}`} className="sync-issues-row sync-issues-row--note">
+                  {slot && <span className="sync-issues-slot">{slot}</span>}
+                  <span className="sync-issues-detail">{detail}</span>
+                </li>
+              )
+            })}
             {warnings.map((warning, index) => {
               // "{Device channel severity}: {what happened}" — bold the slot.
               const splitAt = warning.indexOf(': ')

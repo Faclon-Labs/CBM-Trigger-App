@@ -4,10 +4,10 @@
  * with whatever config actually persisted and finishes the run.
  *
  * Guarantee: created ids are persisted (and awaited) per create, so the
- * kill can strand AT MOST the one create still in flight. The engine ends
- * with exactly one trigger per slot — never a duplicate — and a stranded
- * create is reported as ONE actionable issue naming the device and the fix
- * (there is no list endpoint, so its id cannot be recovered).
+ * kill can strand at most the creates still in flight (the write
+ * concurrency). The engine ends with exactly one trigger per slot — never
+ * a duplicate — because the reopened tab lists the engine and ADOPTS the
+ * stranded documents instead of colliding with them.
  */
 import { chromium } from 'playwright'
 import { createEngine, makeDevice, stubPlatform, trackErrors } from './stub-routes.mjs'
@@ -73,16 +73,18 @@ let killedAfter = 0
 const persisted = saves.at(-1) ?? startConfig
 const created = engine.liveTitles.size
 check(
-  'every trigger created by tab 1 has a stored ref (≤1 in-flight lost)',
-  created - refCount(persisted) <= 1,
+  'every trigger created by tab 1 has a stored ref (≤3 in-flight lost)',
+  created - refCount(persisted) <= 3,
   { created, refs: refCount(persisted) },
 )
+const stranded = created - refCount(persisted)
 
 // ─── Tab 2: reopen with what actually persisted, finish the run ──────────
 {
   const page = await browser.newPage({ viewport: { width: 1500, height: 800 } })
   const errors = trackErrors(page)
   const writes = []
+  const saves2 = []
   await stubPlatform(page, {
     alertConfig: persisted,
     extraChildren,
@@ -91,6 +93,7 @@ check(
     // point of the case.
     enforceUniqueTitles: true,
     onTriggerWrite: (w) => writes.push(w),
+    onSave: (body) => saves2.push(body?.config?.cbmAlerts),
   })
   await page.goto(`${BASE_URL}/?token=one-time`)
   await page.getByTestId('inventory-table').waitFor({ timeout: 15000 })
@@ -102,58 +105,32 @@ check(
     /trigger updates? pending/.test(pending ?? ''),
     pending,
   )
+  check(
+    'reopen adopted every stranded create from the engine',
+    stranded === 0 ? !/adopted/.test(pending ?? '') : new RegExp(`${stranded} existing adopted`).test(pending ?? ''),
+    { stranded, pending },
+  )
   await page.locator('.sync-status-button').click()
   await page
     .locator('.page-header-actions', { hasText: /Triggers synced|trigger updates? failed/ })
     .waitFor({ timeout: 60000 })
   const headerText = await page.locator('.page-header-actions').textContent()
 
-  // At most ONE slot can collide: the create whose id was still in flight
-  // when the tab died. Everything created before it was already durable.
+  // Stranded creates were adopted from the list, so nothing collides.
   const rejected = writes.filter((w) => w.rejected)
-  check(
-    'at most one duplicate-title collision on resume (the in-flight create)',
-    rejected.length <= 1,
-    rejected.map((w) => w.body?.title),
-  )
-  check(
-    'status matches the collisions',
-    rejected.length === 0
-      ? /Triggers synced/.test(headerText ?? '')
-      : /1 trigger update failed/.test(headerText ?? ''),
-    headerText,
-  )
+  check('no duplicate-title collision on resume', rejected.length === 0, rejected.map((w) => w.body?.title))
+  check('run ends synced', /Triggers synced/.test(headerText ?? ''), headerText)
 
   // The engine holds exactly one trigger per slot — nothing duplicated.
   const titles = [...engine.liveTitles.values()]
   check('engine holds exactly one trigger per slot', titles.length === TOTAL_OPS, titles.length)
   check('no duplicate titles on the engine', new Set(titles).size === titles.length, titles.length - new Set(titles).size)
   check(
-    'only the remainder (plus any collision) was written on resume',
-    writes.filter((w) => w.method === 'POST').length === TOTAL_OPS - created + rejected.length,
+    'only the remainder was created on resume (stranded ones were adopted)',
+    writes.filter((w) => w.method === 'POST').length === TOTAL_OPS - created,
     { posts: writes.filter((w) => w.method === 'POST').length, alreadyCreated: created },
   )
-
-  // A collision reports ONE actionable row, not the old pair of
-  // (orphan explanation + raw engine message).
-  if (rejected.length > 0) {
-    await page.getByTestId('sync-issues-toggle').click()
-    const rows = page.getByTestId('sync-issues-panel').locator('.sync-issues-row')
-    const rowText = await rows.first().textContent()
-    check('one issue row per orphan, not two', (await rows.count()) === rejected.length, await rows.count())
-    check(
-      'the row names the device, the slot and the fix',
-      /already exists on the platform/.test(rowText ?? '') &&
-        /delete it on the platform's trigger page/.test(rowText ?? ''),
-      rowText,
-    )
-    check(
-      'the raw engine message is not repeated',
-      !/An trigger already exists with this title/.test(
-        (await page.getByTestId('sync-issues-panel').textContent()) ?? '',
-      ),
-    )
-  }
+  check('every slot has a saved ref after resume', refCount(saves2.at(-1)) === TOTAL_OPS, refCount(saves2.at(-1)))
   check('console clean', errors.length === 0, errors)
   await page.close()
 }

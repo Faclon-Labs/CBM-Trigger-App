@@ -166,9 +166,37 @@ recipients is not desired**: no trigger is created for it, and an existing one
 is deleted on the next sync — that is intentional, not a warning. Excel column
 `Recipient Severities` (`vijay@x.io=critical; …`, blank = both) round-trips it.
 
-There is **no list endpoint**: every created id is stored in `config.cbmAlerts.triggers`
-(`devID → sensor → channel → severity → {id, hash, state}`) and persisted immediately
-after each create, so an interrupted run can strand at most one trigger.
+### Trigger references are a CACHE rebuilt from the engine (2026-09-24)
+
+Every created id is stored in `config.cbmAlerts.triggers` (`devID → sensor → channel →
+severity → {id, hash, state}`), but that map is no longer the only source of truth. 432
+live orphans ("already exists on the platform but this app holds no reference") traced
+to three structural causes: (1) a failed config save was silently swallowed, so creates
+kept going while their ids were never stored — the 413 period turned one run into
+hundreds of orphans; (2) the config is a whole-document last-writer-wins PUT (a second
+tab/user wipes the other's refs); (3) "no list endpoint" was ASSUMED, never probed.
+
+| Operation | Endpoint | Notes |
+| --- | --- | --- |
+| List | `GET /account/notifexp` (bare) | **Probe — not yet confirmed live.** `listTriggers()` in `services/triggers.ts` is the single edit point once the platform trigger page's own request is captured (URL/method/pagination). Accepts `data: Doc[]` or `{data, totalCount}`; 404/400/405/`success:false` = no usable list (app falls back to stored refs only). |
+
+Adoption (`reconcileRefs` in `services/triggerSync.ts`): every managed document carries
+`Auto-managed by CBM Trigger Management (devID/channel/severity)` in its description
+(builders 15–16 wrote `devID-channel-severity` — both forms parse; a description-less doc
+is accepted only with the app's exact title shape AND the `hidden` tag). At load (read-only,
+memory only, 60 s cache) and before any run that would create, the list is matched to slots
+with a policy: a missing ref is adopted with `hash: ''` (forces one in-place update), surplus
+managed docs for a slot are purged, docs for slots WITHOUT a policy are reported and left
+untouched (adopting would make the next run delete a live alert whose policy may have been
+lost to cause 2). Refs are never cleared from the list — a gone document is still handled
+per op via TRIGGER_GONE. A duplicate-title collision mid-run re-lists once and adopts.
+
+Durability: `applyTriggerRefs` now REJECTS when the save cannot land (3 attempts; 413/401/
+403 fail immediately). A create waits for that; on rejection the run HALTS — every queued
+op returns untouched, header shows "Sync paused — references not saved", one row explains
+the cause. With write concurrency 3 at most three creates can land unrecorded, and those are
+re-adoptable from the list. Multi-tab/user overwrite of `devices` (policies) remains a known
+gap — the fix is an optimistic-concurrency check on the doc before PUT, not a field merge.
 
 ### Payload rules worth remembering (`services/triggers.ts`)
 

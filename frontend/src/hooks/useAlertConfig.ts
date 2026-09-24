@@ -12,6 +12,7 @@ import {
   type SensorAlertEntry,
   type ThresholdOverride,
 } from '../services/alertConfig'
+import { ApiError } from '../services/iosense/api'
 import {
   applyRefUpdates,
   notifyConfigLoaded,
@@ -36,6 +37,24 @@ export interface BulkEntry {
  * platform userConfig document, then trigger-engine sync after each
  * successful save (see services/triggerSync.ts).
  */
+/**
+ * Quiet ref-persistence saves: retry transient failures with a short
+ * backoff; deterministic ones (413 size cap, auth) fail immediately.
+ */
+async function saveWithRetry(task: () => Promise<void>): Promise<void> {
+  let lastError: unknown
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 400 * attempt))
+    try {
+      return await task()
+    } catch (cause) {
+      lastError = cause
+      if (cause instanceof ApiError && [413, 401, 403].includes(cause.status)) throw cause
+    }
+  }
+  throw lastError
+}
+
 export function useAlertConfig() {
   const [config, setConfig] = useState<CbmAlertConfig>(EMPTY_ALERT_CONFIG)
   const [saveState, setSaveState] = useState<AlertSaveState>('idle')
@@ -105,21 +124,32 @@ export function useAlertConfig() {
   // ops, and overlapping userConfig PUTs could land out of order.
   const quietSaveChain = useRef(Promise.resolve())
 
-  const applyTriggerRefs = useCallback((updates: TriggerRefUpdate[]): Promise<void> => {
-    if (updates.length === 0) return Promise.resolve()
-    const merged = applyRefUpdates(latest.current, updates)
-    latest.current = merged
-    setConfig(merged)
-    // Chained + reading latest at execution time: saves never overlap and
-    // consecutive flushes coalesce into the newest state. Failure is
-    // tolerable: refs stay in memory and persist on the next user save.
-    // The promise is returned so the sync can WAIT for a created id to be
-    // durable before it issues the next engine write.
-    quietSaveChain.current = quietSaveChain.current
-      .then(() => saveAlertConfig(latest.current))
-      .catch(() => {})
-    return quietSaveChain.current
-  }, [])
+  const applyTriggerRefs = useCallback(
+    (updates: TriggerRefUpdate[], options?: { persist?: boolean }): Promise<void> => {
+      if (updates.length > 0) {
+        const merged = applyRefUpdates(latest.current, updates)
+        latest.current = merged
+        setConfig(merged)
+      }
+      // persist:false = memory only (load-time adoption); an empty update
+      // list persists only when explicitly asked to.
+      if (options?.persist === false) return Promise.resolve()
+      if (updates.length === 0 && !options?.persist) return Promise.resolve()
+      // Chained + reading latest at execution time: saves never overlap and
+      // consecutive flushes coalesce into the newest state. The returned
+      // promise REJECTS when the save cannot land (after retries) — the
+      // sync halts on that rather than creating triggers whose ids it
+      // cannot store. The chain itself swallows the failure so later
+      // flushes still run; the refs stay in memory for the next save.
+      const attempt = quietSaveChain.current.then(() =>
+        saveWithRetry(() => saveAlertConfig(latest.current)),
+      )
+      quietSaveChain.current = attempt.catch(() => {})
+      attempt.catch(() => setSaveState('error'))
+      return attempt
+    },
+    [],
+  )
 
   useEffect(() => {
     registerConfigBridge({
