@@ -245,6 +245,9 @@ export async function stubPlatform(
   page,
   {
     alertConfig = null,
+    /** Seed the app's OWN alerts doc (AISDK_CBM_ALERTS); `alertConfig`
+     *  seeds the legacy shared AISDK doc (migration source) instead. */
+    alertsConfig = null,
     /** Seed the CBM limits doc (devID → sensor → {warning, critical}). */
     limitsConfig = null,
     /** GET /account/notifexp (bare) lists live docs; false = "no endpoint". */
@@ -290,6 +293,10 @@ export async function stubPlatform(
     /** Writes of the AISDK_CBM_LIMITS doc (latest content in lastLimits). */
     limitSaves: 0,
     lastLimits: limitsConfig,
+    /** Latest content of the app's own alerts doc (null until first save). */
+    lastAlerts: alertsConfig,
+    /** Writes to the legacy shared AISDK doc — must stay 0. */
+    legacyWrites: 0,
     /** Bare-list requests (never counted as engine writes). */
     lists: 0,
     userConfigFailures: 0,
@@ -345,20 +352,19 @@ export async function stubPlatform(
     }),
   )
   await page.route('**/iosense-api/account/processFlow/byType/**', (r) => {
-    const wantsLimits = r.request().url().includes('AISDK_CBM_LIMITS')
-    r.fulfill({
-      contentType: 'application/json',
-      body: JSON.stringify({
-        success: true,
-        data: wantsLimits
-          ? counters.lastLimits
-            ? { _id: 'lim1', configType: 'AISDK_CBM_LIMITS', config: { cbmLimits: counters.lastLimits } }
-            : null
-          : alertConfig
-            ? { _id: 'cfg1', configType: 'AISDK', config: { cbmAlerts: alertConfig } }
-            : null,
-      }),
-    })
+    const url = r.request().url()
+    const data = url.includes('AISDK_CBM_LIMITS')
+      ? counters.lastLimits
+        ? { _id: 'lim1', configType: 'AISDK_CBM_LIMITS', config: { cbmLimits: counters.lastLimits } }
+        : null
+      : url.includes('AISDK_CBM_ALERTS')
+        ? counters.lastAlerts
+          ? { _id: 'alerts1', configType: 'AISDK_CBM_ALERTS', config: { cbmAlerts: counters.lastAlerts } }
+          : null
+        : alertConfig
+          ? { _id: 'cfg1', configType: 'AISDK', config: { cbmAlerts: alertConfig } }
+          : null
+    r.fulfill({ contentType: 'application/json', body: JSON.stringify({ success: true, data }) })
   })
   /** The app gzips config blobs ({v, gz}) — hand tests the plain JSON. */
   const unpackBlob = (value) => {
@@ -399,6 +405,18 @@ export async function stubPlatform(
       })
       return
     }
+    if (body?.configType === 'AISDK_CBM_ALERTS') {
+      counters.lastAlerts = body.config?.cbmAlerts ?? null
+      onSave?.(body)
+      r.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: { _id: 'alerts1' } }),
+      })
+      return
+    }
+    // Anything else is a write to the shared AISDK doc — the app must never
+    // do that again (that document is what hit the 413 cap).
+    counters.legacyWrites++
     onSave?.(body)
     r.fulfill({
       contentType: 'application/json',

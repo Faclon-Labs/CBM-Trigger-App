@@ -623,17 +623,21 @@ async function reconcileRefsWithEngine(
 
 function humanizeSaveError(cause: unknown): string {
   if (cause instanceof ApiError) {
-    if (cause.status === 413) return 'configuration document too large (HTTP 413)'
-    if (cause.status === 0) return 'network error'
-    return `HTTP ${cause.status} saving the configuration`
+    if (cause.status === 413) return 'the platform rejected the configuration save as too large (HTTP 413)'
+    // A browser reports a response without CORS headers — which is what the
+    // platform's own error pages (413 included) look like — as a bare
+    // network failure, so name that possibility.
+    if (cause.status === 0) return 'the platform did not accept the configuration save (network error — usually a size rejection, shown as HTTP 413 in DevTools)'
+    return `the platform answered HTTP ${cause.status} to the configuration save`
   }
   return cause instanceof Error ? cause.message : String(cause)
 }
 
 function haltWarning(skipped: number, reason: string): string {
+  const tail = 'Nothing about the triggers needs changing: Sync again once the configuration saves succeed — every trigger already created is adopted from the platform, never duplicated'
   return skipped > 0
-    ? `${skipped} trigger update${skipped === 1 ? ' was' : 's were'} not applied: the app could not save trigger references (${reason}) — fix the save, then Sync again`
-    : `Trigger references could not be saved (${reason}) — the last writes are held in memory; fix the save, then Sync again`
+    ? `${skipped} trigger update${skipped === 1 ? ' was' : 's were'} not applied: ${reason}. ${tail}`
+    : `Trigger references could not be saved: ${reason}. ${tail}`
 }
 
 // ---------------------------------------------------------------------------

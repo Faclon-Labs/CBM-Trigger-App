@@ -222,8 +222,8 @@ const syncAndSettle = async (page) => {
   const rowTexts = await rows.allTextContents()
   check(
     'exactly one halt row explaining the cause',
-    rowTexts.filter((t) => /could not save trigger references/.test(t)).length === 1 &&
-      rowTexts.some((t) => /HTTP 413/.test(t)),
+    rowTexts.filter((t) => /trigger updates? (was|were) not applied/.test(t)).length === 1 &&
+      rowTexts.some((t) => /HTTP 413/.test(t) && /never duplicated/.test(t)),
     rowTexts,
   )
   check('save failures were reported, not swallowed', counters.userConfigFailures >= 1)

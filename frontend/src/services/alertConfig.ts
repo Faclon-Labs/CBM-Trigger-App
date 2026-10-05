@@ -375,12 +375,17 @@ export function defaultBase(recipients: string[]): BaseNotification {
   }
 }
 
-const CONFIG_TYPE = 'AISDK'
-const CONFIG_TITLE = 'CBM Alert Management'
-/* Limit overrides live in their OWN doc: 415 devices x 4 sensors of manual
-   limits inflated the AISDK doc past the platform's request-size cap (PUT
-   userConfig answered 413 and the save was lost). The split keeps the main
-   doc at its trigger-config size whatever the limits sheet does. */
+/* Storage: every userConfig PUT carries the WHOLE document, and the
+   platform rejects large bodies (413 Content Too Large). The generic AISDK
+   document is shared with every other AI-SDK app on the account, so a save
+   of ours re-sent everyone's data and failed whenever that grew — nothing
+   this app could size-manage. The alert config therefore lives in its OWN
+   document (ALERTS_CONFIG_TYPE); the AISDK doc is only ever READ, once,
+   as the migration source, and never written again. Limits have their own
+   document for the same reason. */
+const LEGACY_CONFIG_TYPE = 'AISDK'
+const ALERTS_CONFIG_TYPE = 'AISDK_CBM_ALERTS'
+const ALERTS_CONFIG_TITLE = 'CBM Alert Management'
 const LIMITS_CONFIG_TYPE = 'AISDK_CBM_LIMITS'
 const LIMITS_CONFIG_TITLE = 'CBM Alert Limits'
 
@@ -403,8 +408,7 @@ interface WriteResponse {
   data?: UserConfigDoc
 }
 
-/** The AISDK doc is shared with other apps — keep the rest of it intact. */
-let docId: string | null = null
+let alertsDocId: string | null = null
 let limitsDocId: string | null = null
 /** Last persisted limits JSON — a save that doesn't touch limits skips the second PUT. */
 let savedLimitsJson: string | null = null
@@ -513,8 +517,6 @@ function sanitizeLimits(stored: unknown): StoredLimits {
   }
   return clean
 }
-let docConfig: Record<string, unknown> = {}
-
 function cleanRecipients(raw: unknown): string[] {
   return (Array.isArray(raw) ? raw : []).filter(
     (r): r is string => typeof r === 'string' && r.length > 0,
@@ -804,29 +806,53 @@ function mergeLimits(config: CbmAlertConfig, limits: StoredLimits): CbmAlertConf
   return { ...config, devices }
 }
 
-export async function loadAlertConfig(): Promise<CbmAlertConfig> {
+const isMissing = (cause: unknown) =>
+  cause instanceof ApiError && (cause.status === 404 || cause.status === 400)
+
+/** The app's own document; null when it has not been created yet. */
+async function loadAlertsDoc(): Promise<CbmAlertConfig | null> {
   try {
     const response = await api.get<GetByTypeResponse>(
-      `/account/processFlow/byType/${CONFIG_TYPE}`,
+      `/account/processFlow/byType/${ALERTS_CONFIG_TYPE}`,
+    )
+    const docs = Array.isArray(response.data) ? response.data : [response.data]
+    // Exact type match only — byType can echo other documents.
+    const doc = docs.find((d) => d?._id && d.configType === ALERTS_CONFIG_TYPE)
+    if (!response.success || !doc?._id) return null
+    alertsDocId = doc._id
+    return sanitizeAlertConfig(await unpackBlob(doc.config?.cbmAlerts)) ?? EMPTY_ALERT_CONFIG
+  } catch (cause) {
+    if (isMissing(cause)) return null
+    throw cause
+  }
+}
+
+/**
+ * Migration source: the config as older builds stored it in the shared
+ * AISDK document. Read once when the app's own document does not exist;
+ * the first save then creates the own document. The AISDK document is
+ * never written.
+ */
+async function loadLegacyConfig(): Promise<CbmAlertConfig | null> {
+  try {
+    const response = await api.get<GetByTypeResponse>(
+      `/account/processFlow/byType/${LEGACY_CONFIG_TYPE}`,
     )
     const docs = Array.isArray(response.data) ? response.data : [response.data]
     const doc =
-      docs.find((d) => d?._id && d.configType === CONFIG_TYPE) ?? docs.find((d) => d?._id)
-    const limits = await loadLimitsDoc()
-    if (response.success && doc?._id) {
-      docId = doc._id
-      docConfig = { ...(doc.config ?? {}) }
-      const stored = sanitizeAlertConfig(await unpackBlob(doc.config?.cbmAlerts))
-      if (stored) return mergeLimits(stored, limits)
-    }
-    return mergeLimits(EMPTY_ALERT_CONFIG, limits)
+      docs.find((d) => d?._id && d.configType === LEGACY_CONFIG_TYPE) ?? docs.find((d) => d?._id)
+    if (!response.success || !doc?._id) return null
+    return sanitizeAlertConfig(await unpackBlob(doc.config?.cbmAlerts))
   } catch (cause) {
-    // No config document yet is a normal first-run state, not an error.
-    if (cause instanceof ApiError && (cause.status === 404 || cause.status === 400)) {
-      return EMPTY_ALERT_CONFIG
-    }
+    if (isMissing(cause)) return null
     throw cause
   }
+}
+
+export async function loadAlertConfig(): Promise<CbmAlertConfig> {
+  const limits = await loadLimitsDoc()
+  const stored = (await loadAlertsDoc()) ?? (await loadLegacyConfig()) ?? EMPTY_ALERT_CONFIG
+  return mergeLimits(stored, limits)
 }
 
 /** PUT/POST the limits doc — only called when its content actually changed. */
@@ -861,11 +887,11 @@ export async function saveAlertConfig(cbmAlerts: CbmAlertConfig): Promise<void> 
     }
     savedLimitsJson = limitsJson
   }
-  docConfig = { ...docConfig, cbmAlerts: (await packBlob(main)) as CbmAlertConfig }
-  if (docId) {
-    const response = await api.put<WriteResponse>(`/account/userConfig/${docId}`, {
-      configType: CONFIG_TYPE,
-      config: docConfig,
+  const packed = await packBlob(main)
+  if (alertsDocId) {
+    const response = await api.put<WriteResponse>(`/account/userConfig/${alertsDocId}`, {
+      configType: ALERTS_CONFIG_TYPE,
+      config: { cbmAlerts: packed },
     })
     if (!response.success) {
       throw new Error('updateUserConfig returned success: false')
@@ -873,13 +899,13 @@ export async function saveAlertConfig(cbmAlerts: CbmAlertConfig): Promise<void> 
     return
   }
   const response = await api.post<WriteResponse>('/account/userConfig', {
-    configType: CONFIG_TYPE,
-    title: CONFIG_TITLE,
+    configType: ALERTS_CONFIG_TYPE,
+    title: ALERTS_CONFIG_TITLE,
     description: 'Alert status and escalation configuration for CBM devices',
-    config: docConfig,
+    config: { cbmAlerts: packed },
   })
   if (!response.success) {
     throw new Error('addUserConfig returned success: false')
   }
-  docId = response.data?._id ?? null
+  alertsDocId = response.data?._id ?? null
 }

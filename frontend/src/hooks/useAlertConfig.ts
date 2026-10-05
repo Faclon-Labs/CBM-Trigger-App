@@ -124,31 +124,54 @@ export function useAlertConfig() {
   // ops, and overlapping userConfig PUTs could land out of order.
   const quietSaveChain = useRef(Promise.resolve())
 
+  // Ref merges arrive per engine write during a bulk run; the table does
+  // not depend on refs, so React sees them at most a few times a second
+  // instead of re-rendering hundreds of rows per write.
+  const publishTimer = useRef<number | null>(null)
+  const schedulePublish = useCallback(() => {
+    if (publishTimer.current != null) return
+    publishTimer.current = window.setTimeout(() => {
+      publishTimer.current = null
+      setConfig(latest.current)
+    }, 250)
+  }, [])
+  useEffect(
+    () => () => {
+      if (publishTimer.current != null) window.clearTimeout(publishTimer.current)
+    },
+    [],
+  )
+  // The save that is queued but has not started yet: concurrent creates
+  // waiting for durability join it instead of each issuing a full PUT.
+  const queuedSave = useRef<Promise<void> | null>(null)
+
   const applyTriggerRefs = useCallback(
     (updates: TriggerRefUpdate[], options?: { persist?: boolean }): Promise<void> => {
       if (updates.length > 0) {
-        const merged = applyRefUpdates(latest.current, updates)
-        latest.current = merged
-        setConfig(merged)
+        latest.current = applyRefUpdates(latest.current, updates)
+        schedulePublish()
       }
       // persist:false = memory only (load-time adoption); an empty update
       // list persists only when explicitly asked to.
       if (options?.persist === false) return Promise.resolve()
       if (updates.length === 0 && !options?.persist) return Promise.resolve()
+      if (queuedSave.current) return queuedSave.current
       // Chained + reading latest at execution time: saves never overlap and
-      // consecutive flushes coalesce into the newest state. The returned
+      // everything merged before a save starts rides in it. The returned
       // promise REJECTS when the save cannot land (after retries) — the
       // sync halts on that rather than creating triggers whose ids it
       // cannot store. The chain itself swallows the failure so later
       // flushes still run; the refs stay in memory for the next save.
-      const attempt = quietSaveChain.current.then(() =>
-        saveWithRetry(() => saveAlertConfig(latest.current)),
-      )
+      const attempt: Promise<void> = quietSaveChain.current.then(() => {
+        if (queuedSave.current === attempt) queuedSave.current = null
+        return saveWithRetry(() => saveAlertConfig(latest.current))
+      })
+      queuedSave.current = attempt
       quietSaveChain.current = attempt.catch(() => {})
       attempt.catch(() => setSaveState('error'))
       return attempt
     },
-    [],
+    [schedulePublish],
   )
 
   useEffect(() => {
