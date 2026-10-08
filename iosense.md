@@ -84,7 +84,7 @@ The practical consequence is the UNITS, since they appear in messages:
 | --- | --- |
 | mm/s | mm-s |
 | m/s² | m-s2 |
-| °C | degree celsius |
+| °C | degC |
 | dB | dB (unchanged) |
 
 `engineUnitLabel()` + `sanitizeTriggerText()` in `services/triggers.ts` apply
@@ -96,6 +96,41 @@ into title AND message. `deviceData[0].unit` keeps the real unit and the
 DESCRIPTION keeps `/` (lenient field; `sanitizeDescriptionText` maps dashes
 only, preserving the `(devID/channel/severity)` marker). Gated by the
 `sanitizeTriggerText` setting (default on). Builder v17 re-syncs all.
+
+### SMS template field limits (title and message ≤ 30 characters)
+
+SMS alerts are delivered through a DLT template whose variables are capped at
+**30 characters each**; the trigger `title` and `message` are those variables.
+Email and SMS share the same fields (the document has no SMS-specific text), so
+every title and message — the base and every `escalationMatrix` entry — is
+composed within the budget (`SMS_FIELD_MAX` in `services/triggers.ts`):
+
+| field | template | worst case | length |
+| --- | --- | --- | --- |
+| title | `{sensor} {Warn\|Crit} {devID} {channel}` | `Velocity Warn FLVM_A2205 D131` | 29 |
+| message | `Above {limit} {unit} for {duration}` | `Above 100.5 degC for 1.5hr` | 26 |
+| escalation title | `Esc{n} {sensor} {Warn\|Crit} {devID}` | `Esc1 Velocity Warn FLVM_A2205` | 29 |
+| escalation message | `Above {limit} {unit} for {level duration}` | `Above 11.25 mm-s for 1.5hr` | 26 |
+
+Sensor short names come from `CBM_CONFIG.sensors[*].smsLabel` (Velocity, Accel,
+Noise, Temp), severities from `CBM_CONFIG.severity[*].smsLabel` (Warn, Crit).
+The channel id is always part of the base title — devID + channel + severity is
+the unique key, and the platform appends the device name to the email subject
+itself — and is dropped from escalation titles to make room for `Esc{n}`.
+Durations use the compact form (`30min`, `1.5hr`); limits are rounded to 6
+significant digits in text only (`rightExp` keeps the exact number). The
+description is not delivered by SMS or email and keeps the long form plus the
+ownership marker, so adoption is unaffected; `parseManagedSlot` also still
+recognises the pre-v18 title shape (`Velocity (Warning) [FLVM_A2205]`) on
+description-less documents.
+
+A title or message that still exceeds 30 characters (a devID longer than 11
+characters) is sent as composed — truncating a title could collide with another
+trigger's — and reported in the sync warnings as "… is N characters, over the
+SMS limit of 30". Builder v18 re-syncs every live trigger to the new text.
+Unverified live: whether the engine accepts identical escalation-entry titles
+across sibling-channel documents of one device (`Esc1 Velocity Warn FLVM_A2205`
+on both D35 and D131); the fallback is `Esc1 Vel Warn FLVM_A2205 D131`.
 
 ### Escalation timing = COUNT OF BASE REPEATS (product-confirmed 2026-08-31)
 
@@ -205,7 +240,7 @@ gap — the fix is an optimistic-concurrency check on the doc before PUT, not a 
   `borderCross` is cURL-proven from this app; the mapping lives in the `N_TYPE` constant.
 - A slot may be split per severity, so the warning and critical triggers of one device can
   carry different `occValue` (and `nType`).
-- `escalationMatrix[].title/message/description` must match the engine's character
-  whitelist (letters, digits, space, `-`, `.`, `,`, `_`); `sanitizeMatrixText` enforces it.
+- `escalationMatrix[].title/message` follow the same character rules and SMS budget as
+  the top-level fields (`sanitizeTriggerText`, `SMS_FIELD_MAX`).
 - `TRIGGER_BUILDER_VERSION` is part of the config hash — bump it only when the payload
   mapping changes for existing triggers, since it forces a re-sync of every tracked slot.

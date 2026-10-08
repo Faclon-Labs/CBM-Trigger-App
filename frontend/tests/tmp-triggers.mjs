@@ -58,14 +58,14 @@ const browser = await chromium.launch()
   if (warningPost) {
     const b = warningPost.body
     check('leftExp devID_channel', b.leftExp === 'FLVM_A1810_D35', b.leftExp)
-    check('title: sensor (Severity) [devID]', b.title === 'Velocity (Warning) [FLVM_A1810]', b.title)
+    check('title: sensor Warn devID channel (SMS-safe)', b.title === 'Velocity Warn FLVM_A1810 D35', b.title)
     check('customShow calibration form', b.customShow === '1*FLVM_A1810_D35+0', b.customShow)
     check('operator 2 / borderCross / type 1', b.operator === 2 && b.nType === 'borderCross' && b.type === 1)
     check('condition string', b.condition === 'Processed Reading g 4.5', b.condition)
     check('base occValue derived 180 (30min / 10s)', b.occValue === 180, b.occValue)
     check(
-      'message: no devName, no bracket, has duration',
-      b.message === 'Velocity crossed the warning limit of 4.5 mm-s - above for more than 30 minutes',
+      'message: limit + duration only, within the SMS budget',
+      b.message === 'Above 4.5 mm-s for 30min',
       b.message,
     )
     check('scope carries last value', b.scope?.FLVM_A1810_D35 === '3.2', b.scope)
@@ -141,18 +141,17 @@ const browser = await chromium.launch()
       JSON.stringify(matrix[0].condition) === JSON.stringify({ occValue: 2, timeFormat: 'minute', time: 60 }),
     matrix,
   )
-  // The engine refuses ONLY the em dash in matrix strings (user-bisected
-  // 2026-08-31 — parens, brackets and "/" are fine). So the title keeps its
-  // full trigger form; the unit is engine-safe ("mm-s") and "—" becomes "-".
+  // Matrix text is SMS-safe too: "Esc{n}" replaces the channel in the
+  // title, the message carries the level's own duration, and the unit is
+  // engine-safe ("mm-s").
   check(
-    'matrix title keeps parens and brackets',
-    matrix?.[0]?.title === 'Velocity (Warning) [FLVM_A1810] 1st Escalation',
+    'matrix title: Esc1 + sensor/severity/devID',
+    matrix?.[0]?.title === 'Esc1 Velocity Warn FLVM_A1810',
     matrix?.[0]?.title,
   )
   check(
-    'matrix message uses the engine-safe unit and hyphen',
-    matrix?.[0]?.message ===
-      'Velocity still above the warning limit of 4.5 mm-s - for more than 60 minutes',
+    'matrix message: limit + level duration, engine-safe unit',
+    matrix?.[0]?.message === 'Above 4.5 mm-s for 60min',
     matrix?.[0]?.message,
   )
   check(
@@ -463,10 +462,10 @@ const browser = await chromium.launch()
   check('devID titles are unique by design — zero rejects', rejected.length === 0, rejected.length)
   check(
     'each device owns its own titles',
-    titles.includes('Velocity (Warning) [FLVM_A1810]') &&
-      titles.includes('Velocity (Warning) [FLVM_A1811]') &&
-      titles.includes('Velocity (Critical) [FLVM_A1810]') &&
-      titles.includes('Velocity (Critical) [FLVM_A1811]'),
+    titles.includes('Velocity Warn FLVM_A1810 D35') &&
+      titles.includes('Velocity Warn FLVM_A1811 D35') &&
+      titles.includes('Velocity Crit FLVM_A1810 D35') &&
+      titles.includes('Velocity Crit FLVM_A1811 D35'),
     titles,
   )
   check('phase C console clean', errors.length === 0, errors)

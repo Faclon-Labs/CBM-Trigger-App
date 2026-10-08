@@ -183,10 +183,18 @@ const serverFields = (id, body) => ({
 })
 
 let seededOrphans = 0
+/** Sensor short label per channel, as the app composes SMS-safe titles. */
+const SMS_SENSOR_LABEL = {
+  D35: 'Velocity', D37: 'Velocity', D131: 'Velocity',
+  D39: 'Accel', D129: 'Accel', D137: 'Accel',
+  D136: 'Noise', D127: 'Temp',
+}
 /**
  * Put an app-shaped trigger on the engine that the app holds NO reference
  * to (an orphan). `marker: 'hyphen'` writes the builder-15/16 slot form
- * ("devID-D35-warning"); `description: ''` makes a description-less doc.
+ * ("devID-D35-warning"); `description: ''` makes a description-less doc;
+ * `shape: 'legacy'` writes the pre-v18 title/message ("Velocity (Warning)
+ * [devID]") instead of the SMS-safe "Velocity Warn devID D35".
  */
 export function seedManagedTrigger(
   engine,
@@ -197,24 +205,30 @@ export function seedManagedTrigger(
     sensorName = 'Velocity',
     state = 'on',
     marker = 'slash',
+    shape = 'compact',
     title,
     description,
     id,
   },
 ) {
   const sev = severity === 'critical' ? 'Critical' : 'Warning'
+  const sevShort = severity === 'critical' ? 'Crit' : 'Warn'
   const docId = id ?? `trg-orphan-${++seededOrphans}`
   const slot = marker === 'hyphen' ? `${devID}-${channel}-${severity}` : `${devID}/${channel}/${severity}`
+  const compactTitle = `${SMS_SENSOR_LABEL[channel] ?? 'Velocity'} ${sevShort} ${devID} ${channel}`
   const body = {
     deviceData: [{ sensorId: channel, sensorName, unit: 'mm/s' }],
     devID,
-    title: title ?? `${sensorName} (${sev}) [${devID}]`,
+    title: title ?? (shape === 'legacy' ? `${sensorName} (${sev}) [${devID}]` : compactTitle),
     customShow: `1*${devID}_${channel}+0`,
     leftExp: `${devID}_${channel}`,
     operator: 2,
     rightExp: 4.5,
     rightExpType: 'number',
-    message: `${sensorName} crossed the ${severity} limit of 4.5 mm-s - above for more than 30 minutes`,
+    message:
+      shape === 'legacy'
+        ? `${sensorName} crossed the ${severity} limit of 4.5 mm-s - above for more than 30 minutes`
+        : 'Above 4.5 mm-s for 30min',
     messageType: 'createMessage',
     description:
       description ??

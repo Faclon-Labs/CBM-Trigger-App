@@ -258,6 +258,7 @@ const syncAndSettle = async (page) => {
         channel: 'D35',
         severity: 'critical',
         sensorName: 'Vertical RMS Velocity (mm-s)',
+        shape: 'legacy',
         description: '',
       },
     ],
@@ -275,6 +276,20 @@ const syncAndSettle = async (page) => {
         _id: 'b',
         description: 'Velocity above the critical limit. Auto-managed by CBM Trigger Management (FLVM_A2091-D35-critical) - do not edit manually.',
       }),
+      compactTitle: m.parseManagedSlot({
+        _id: 'e',
+        title: 'Temp Crit FLVM_A2091 D127',
+        description: '',
+        tags: ['hidden'],
+        devID: 'FLVM_A2091',
+      }),
+      legacyTitle: m.parseManagedSlot({
+        _id: 'f',
+        title: 'Vertical RMS Velocity (Warning) [FLVM_A2091 D131]',
+        description: '',
+        tags: ['hidden'],
+      }),
+      untagged: m.parseManagedSlot({ _id: 'g', title: 'Temp Crit FLVM_A2091 D127', description: '' }),
       foreign: m.parseManagedSlot({ _id: 'c', title: 'Network Disconnected', description: 'Network is out of range.' }),
       mismatch: m.parseManagedSlot({
         _id: 'd',
@@ -289,6 +304,17 @@ const syncAndSettle = async (page) => {
     parsed.slash,
   )
   check('parser: hyphen form → slot', parsed.hyphen?.severity === 'critical' && parsed.hyphen?.channel === 'D35', parsed.hyphen)
+  check(
+    'parser: description-less current title shape → slot',
+    parsed.compactTitle?.devID === 'FLVM_A2091' && parsed.compactTitle?.sensor === 'temperature' && parsed.compactTitle?.channel === 'D127' && parsed.compactTitle?.severity === 'critical',
+    parsed.compactTitle,
+  )
+  check(
+    'parser: description-less legacy title shape → slot',
+    parsed.legacyTitle?.devID === 'FLVM_A2091' && parsed.legacyTitle?.channel === 'D131' && parsed.legacyTitle?.severity === 'warning',
+    parsed.legacyTitle,
+  )
+  check('parser: description-less title without the hidden tag is not ours', parsed.untagged === null)
   check('parser: foreign trigger is not ours', parsed.foreign === null)
   check('parser: devID disagreement is refused', parsed.mismatch === null)
   check('scenario 6 console clean', errors.length === 0, errors)

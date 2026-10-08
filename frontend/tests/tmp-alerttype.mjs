@@ -179,8 +179,8 @@ const browser = await chromium.launch()
   )
 
   const posts = writes.filter((w) => w.method === 'POST')
-  const warning = posts.find((w) => w.body.title.includes('Warning'))
-  const critical = posts.find((w) => w.body.title.includes('Critical'))
+  const warning = posts.find((w) => /\bWarn\b/.test(w.body.title))
+  const critical = posts.find((w) => /\bCrit\b/.test(w.body.title))
   check(
     'warning trigger: 30min → occ 180, borderCross',
     warning?.body.occValue === 180 && warning?.body.nType === 'borderCross',
@@ -236,19 +236,19 @@ const browser = await chromium.launch()
 
   const posts = writes.filter((w) => w.method === 'POST')
   const matrixOf = (severity) =>
-    posts.find((w) => w.body.title.includes(severity))?.body.escalationMatrix?.[0]?.condition
+    posts.find((w) => new RegExp(`\\b${severity}\\b`).test(w.body.title))?.body.escalationMatrix?.[0]?.condition
   // A SPLIT level over a 30min base: each severity divides by that same base,
   // so warning 1hr = 2 repeats and critical 2hr = 4. The counts differ per
   // severity even though one level object produced both.
   check(
     'warning matrix waits 1hr = 2 base repeats',
-    JSON.stringify(matrixOf('Warning')) === JSON.stringify({ occValue: 2, timeFormat: 'hour', time: 1 }),
-    matrixOf('Warning'),
+    JSON.stringify(matrixOf('Warn')) === JSON.stringify({ occValue: 2, timeFormat: 'hour', time: 1 }),
+    matrixOf('Warn'),
   )
   check(
     'critical matrix waits 2hr = 4 base repeats',
-    JSON.stringify(matrixOf('Critical')) === JSON.stringify({ occValue: 4, timeFormat: 'hour', time: 2 }),
-    matrixOf('Critical'),
+    JSON.stringify(matrixOf('Crit')) === JSON.stringify({ occValue: 4, timeFormat: 'hour', time: 2 }),
+    matrixOf('Crit'),
   )
   const levelCell = await page
     .locator('tbody tr', { hasText: 'Cooling Fan A1810' })

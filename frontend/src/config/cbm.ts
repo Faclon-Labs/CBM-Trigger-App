@@ -31,6 +31,11 @@ export const CBM_LEVELS: readonly CbmLevel[] = ['warning', 'critical'] as const
 export interface CbmSensorMapping {
   key: CbmSensorKey
   label: string
+  /**
+   * Short name used in trigger title/message text, which must fit the SMS
+   * template's 30-character variables (see SMS_FIELD_MAX in triggers.ts).
+   */
+  smsLabel: string
   /** Live-value channels for this sensor (trigger conditions). */
   sensorIds: string[]
   /** Fallback unit; prefer device.unitSelected[sensorId] when present. */
@@ -78,7 +83,13 @@ export interface CbmConfig {
    */
   severity: Record<
     CbmLevel,
-    { code: string; label: string; badgeColor: 'Notice' | 'Negative' }
+    {
+      code: string
+      label: string
+      /** Short form for trigger title text (SMS budget). */
+      smsLabel: string
+      badgeColor: 'Notice' | 'Negative'
+    }
   >
 }
 
@@ -88,6 +99,7 @@ export const CBM_CONFIG: CbmConfig = {
     velocity: {
       key: 'velocity',
       label: 'Velocity',
+      smsLabel: 'Velocity',
       sensorIds: ['D35', 'D37', 'D131'],
       defaultUnit: 'mm/s',
       thresholdPropertyKey: 'Velocity',
@@ -96,6 +108,7 @@ export const CBM_CONFIG: CbmConfig = {
     acceleration: {
       key: 'acceleration',
       label: 'Acceleration',
+      smsLabel: 'Accel',
       sensorIds: ['D39', 'D129', 'D137'],
       defaultUnit: 'g',
       thresholdPropertyKey: 'Acceleration',
@@ -107,6 +120,7 @@ export const CBM_CONFIG: CbmConfig = {
     noise: {
       key: 'noise',
       label: 'Noise',
+      smsLabel: 'Noise',
       sensorIds: ['D136'],
       defaultUnit: 'dB',
       thresholdPropertyKey: 'Noise',
@@ -115,6 +129,7 @@ export const CBM_CONFIG: CbmConfig = {
     temperature: {
       key: 'temperature',
       label: 'Temperature',
+      smsLabel: 'Temp',
       sensorIds: ['D127'],
       defaultUnit: '°C',
       thresholdPropertyKey: 'Temperature',
@@ -130,8 +145,8 @@ export const CBM_CONFIG: CbmConfig = {
     { type: 'Mechanical', keywords: ['fan', 'pump', 'voith', 'gearbox'] },
   ],
   severity: {
-    warning: { code: 'Warning', label: 'Warning', badgeColor: 'Notice' },
-    critical: { code: 'Critical', label: 'Critical', badgeColor: 'Negative' },
+    warning: { code: 'Warning', label: 'Warning', smsLabel: 'Warn', badgeColor: 'Notice' },
+    critical: { code: 'Critical', label: 'Critical', smsLabel: 'Crit', badgeColor: 'Negative' },
   },
 }
 

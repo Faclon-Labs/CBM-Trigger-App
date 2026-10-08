@@ -6,6 +6,7 @@ import {
   DEFAULT_BASE_TIME_FORMAT,
   alertTypeFor,
   channelFor,
+  compactDurationLabel,
   durationFor,
   recipientInSeverity,
   escalationRepeatCount,
@@ -38,7 +39,8 @@ import { escalationTiming, sanitizeTriggerTextEnabled } from './appSettings'
  *            (see listTriggers — the one place to adjust if the platform's
  *            list request turns out to be paged or shaped differently).
  *
- * Title and message text must be engine-safe (see sanitizeTriggerText).
+ * Title and message text — the base and every escalation entry — must be
+ * engine-safe (see sanitizeTriggerText) and fit SMS_FIELD_MAX characters.
  * There is no occValue cap. The app stores every id it creates in
  * cbmAlerts.triggers and can rebuild that map from the list: every
  * managed document carries MANAGED_MARKER + its slot in the description.
@@ -52,7 +54,14 @@ export const N_TYPE = { once: 'borderCross', always: 'alwaysAlert' } as const
 export type NType = (typeof N_TYPE)[keyof typeof N_TYPE]
 
 /** Bump when the payload mapping changes → forces a re-sync for all. */
-export const TRIGGER_BUILDER_VERSION = 17
+export const TRIGGER_BUILDER_VERSION = 18
+
+/**
+ * Longest title or message the SMS template delivers: each field is one
+ * DLT template variable, capped at 30 characters. Email and SMS share the
+ * same fields, so every title and message is composed within this budget.
+ */
+export const SMS_FIELD_MAX = 30
 
 /**
  * Outgoing TITLE and MESSAGE text, for the base and every escalation entry:
@@ -85,13 +94,14 @@ export function sanitizeDescriptionText(text: string): string {
 /**
  * Unit as it may appear in trigger title/message text. The engine rejects
  * "/", "²" and "°" there, so units carrying them get an engine-safe
- * spelling; dB and other plain units pass through. deviceData.unit keeps
- * the real unit — only composed text uses this.
+ * spelling, kept short for the SMS budget; dB and other plain units pass
+ * through. deviceData.unit keeps the real unit — only composed text uses
+ * this.
  */
 const UNIT_TEXT: Record<string, string> = {
   'mm/s': 'mm-s',
   'm/s²': 'm-s2',
-  '°C': 'degree celsius',
+  '°C': 'degC',
 }
 
 export function engineUnitLabel(unit: string): string {
@@ -184,15 +194,21 @@ export function sensorForChannel(channel: string): CbmSensorKey | null {
 const MARKER_SLOT = new RegExp(
   `${MANAGED_MARKER.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(?([^\\s()]+?)[/-](D\\d+)[/-](warning|critical)\\)?`,
 )
-const TITLE_SLOT = /\((Warning|Critical)\) \[([^\]\s]+)(?: (D\d+))?\]$/
+/** Current title shape: "{sensor} {Warn|Crit} {devID} {channel}". */
+const TITLE_SLOT = /^\S+ (Warn|Crit) (\S+) (D\d+)$/
+/** Title shape of builders up to 17: "{name} ({Severity}) [{devID}( channel)?]". */
+const LEGACY_TITLE_SLOT = /\((Warning|Critical)\) \[([^\]\s]+)(?: (D\d+))?\]$/
+const SEVERITY_WORD = /\b(Warn(?:ing)?|Crit(?:ical)?)\b/
+
+const severityFromWord = (word: string): CbmLevel => (/^warn/i.test(word) ? 'warning' : 'critical')
 
 /**
  * Which app slot a listed engine document belongs to, or null when the
  * document is not one of ours. Ownership comes from the description
  * marker; a description-less document is accepted only when its title has
- * the app's exact shape AND it carries the app's 'hidden' tag. The slot is
- * cross-checked against the document's structured fields — any
- * disagreement means "not ours", never a guess.
+ * one of the app's exact shapes (current or legacy) AND it carries the
+ * app's 'hidden' tag. The slot is cross-checked against the document's
+ * structured fields — any disagreement means "not ours", never a guess.
  */
 export function parseManagedSlot(doc: EngineTriggerDoc): ManagedSlot | null {
   const description = doc.description ?? ''
@@ -207,9 +223,10 @@ export function parseManagedSlot(doc: EngineTriggerDoc): ManagedSlot | null {
       severity = match[3] as CbmLevel
     }
   } else if (description.trim() === '') {
-    const match = TITLE_SLOT.exec(doc.title ?? '')
+    const title = doc.title ?? ''
+    const match = TITLE_SLOT.exec(title) ?? LEGACY_TITLE_SLOT.exec(title)
     if (!match || !doc.tags?.includes('hidden')) return null
-    severity = match[1].toLowerCase() as CbmLevel
+    severity = severityFromWord(match[1])
     devID = match[2]
     channel = match[3]
   } else {
@@ -228,17 +245,25 @@ export function parseManagedSlot(doc: EngineTriggerDoc): ManagedSlot | null {
     channel = docChannel
   }
   if (!severity) {
-    const match = /\((Warning|Critical)\)/.exec(doc.title ?? '')
-    if (match) severity = match[1].toLowerCase() as CbmLevel
+    const match = SEVERITY_WORD.exec(doc.title ?? '')
+    if (match) severity = severityFromWord(match[1])
   }
   if (!devID || !channel || !severity) return null
   const sensor = sensorForChannel(channel)
   return sensor ? { devID, sensor, channel, severity } : null
 }
 
-/** 1 → "1st", 2 → "2nd", 3 → "3rd", 4 → "4th"… (escalation email titles). */
-function ordinal(n: number): string {
-  return n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`
+/**
+ * Text over the SMS budget goes out as composed — truncating a title could
+ * collide with another trigger's — and is reported so the policy owner
+ * knows which deliveries the SMS template will refuse.
+ */
+function checkSmsLength(slot: string, label: string, text: string, warnings: string[]): void {
+  if (text.length > SMS_FIELD_MAX) {
+    warnings.push(
+      `${slot}: ${label} is ${text.length} characters, over the SMS limit of ${SMS_FIELD_MAX}`,
+    )
+  }
 }
 
 /** Platform contact shape the engine expects (name flattened to a string). */
@@ -388,24 +413,20 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
   const unit = row.raw.unitSelected?.[channel] || sensorConfig.defaultUnit
   const leftExp = `${row.devID}_${channel}`
 
-  // Title = "{channelSensorName} ({Severity}) [{devID}]". Titles are unique
-  // account-wide and the platform composes the email subject as
-  // "ALERT: {title} {devName}", so the devID is the compact unique part that
-  // avoids repeating the device name. A sibling channel sharing the display
-  // name additionally gets the channel id. A duplicate-title rejection can
-  // therefore only mean an unmanaged orphan of ours — surfaced as a warning,
-  // never worked around by creating a second alerting trigger.
-  const siblingSameName = sensorConfig.sensorIds.some(
-    (id) =>
-      id !== channel &&
-      deviceSensors.some(
-        (s) => s.sensorId === id && (s.sensorName || `${sensorConfig.label} ${id}`) === channelName,
-      ),
-  )
-  const title = sanitizeTriggerText(
-    `${channelName} (${severityLabel}) [${row.devID}${siblingSameName ? ` ${channel}` : ''}]`,
-  )
+  // Title = "{sensor} {Warn|Crit} {devID} {channel}", within SMS_FIELD_MAX.
+  // Titles are unique account-wide and devID + channel + severity is the
+  // smallest unique key, so a duplicate-title rejection can only mean an
+  // unmanaged orphan of ours — surfaced as a warning, never worked around
+  // by creating a second alerting trigger. The platform appends the device
+  // name to the email subject itself ("ALERT: {title} {devName}").
+  const sensorShort = sensorConfig.smsLabel
+  const severityShort = CBM_CONFIG.severity[severity].smsLabel
+  const title = sanitizeTriggerText(`${sensorShort} ${severityShort} ${row.devID} ${channel}`)
+  checkSmsLength(slot, 'title', title, warnings)
   const unitText = engineUnitLabel(unit)
+  // Text-only rounding so a float limit such as 4.4999999 cannot eat the
+  // SMS budget; rightExp and condition keep the exact number.
+  const limitText = String(parseFloat(limit.toPrecision(6)))
 
   // Severity scoping: a recipient scoped to the OTHER severity is silently
   // left off this trigger — that is the feature, not a failure.
@@ -424,10 +445,12 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
     )
   }
 
-  // Email copy: the platform composes the subject as "ALERT: {title}" +
-  // "{message}" and the body prints message + a "Device:-" line, so neither
-  // repeats the device name or the sensor name in brackets. The breach
-  // duration comes from the base condition (occ = duration / poll rate).
+  // Message = "Above {limit} {unit} for {duration}", within SMS_FIELD_MAX:
+  // the title already names the sensor, severity and device, so the message
+  // carries only the limit and how long the reading has been over it. The
+  // breach duration comes from the base condition (occ = duration / poll
+  // rate). The description (not delivered by SMS or email) keeps the long
+  // form and the ownership marker.
   const severityWord = severityLabel.toLowerCase()
   // Every duration below is the one THIS severity waits: a split slot
   // makes warning and critical differ (durationFor resolves both shapes).
@@ -436,8 +459,9 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
     : { occValue: occFromDuration(DEFAULT_BASE_TIME, DEFAULT_BASE_TIME_FORMAT), time: DEFAULT_BASE_TIME, timeFormat: DEFAULT_BASE_TIME_FORMAT }
   const baseDuration = durationLabel(baseCondition)
   const message = sanitizeTriggerText(
-    `${channelName} crossed the ${severityWord} limit of ${limit} ${unitText} — above for more than ${baseDuration}`,
+    `Above ${limitText} ${unitText} for ${compactDurationLabel(baseCondition)}`,
   )
+  checkSmsLength(slot, 'message', message, warnings)
   const description = sanitizeDescriptionText(
     `${channelName} above the ${severityWord} limit for more than ${baseDuration}. ${MANAGED_MARKER} (${row.devID}/${channel}/${severity}) — do not edit manually.`,
   )
@@ -474,13 +498,20 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
       )
       continue
     }
+    // Escalation title drops the channel to fit "Esc{n}" into the SMS
+    // budget; the trigger document it belongs to still names the channel.
+    const levelTitle = sanitizeTriggerText(
+      `Esc${levelNumber} ${sensorShort} ${severityShort} ${row.devID}`,
+    )
+    const levelMessage = sanitizeTriggerText(
+      `Above ${limitText} ${unitText} for ${compactDurationLabel(levelCondition)}`,
+    )
+    checkSmsLength(slot, `level ${levelNumber} title`, levelTitle, warnings)
+    checkSmsLength(slot, `level ${levelNumber} message`, levelMessage, warnings)
     escalationMatrix.push({
       level: levelNumber,
-      // Escalation email subject: "ALERT: {title} {ordinal} Escalation".
-      title: sanitizeTriggerText(`${title} ${ordinal(levelNumber)} Escalation`),
-      message: sanitizeTriggerText(
-        `${channelName} still above the ${severityWord} limit of ${limit} ${unitText} — for more than ${levelDuration}`,
-      ),
+      title: levelTitle,
+      message: levelMessage,
       description: sanitizeDescriptionText(
         `${channelName} above the ${severityWord} limit for more than ${levelDuration} — escalation ${levelNumber}. ${MANAGED_MARKER} (${row.devID}/${channel}/${severity}) — do not edit manually.`,
       ),

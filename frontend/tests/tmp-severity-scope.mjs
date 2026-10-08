@@ -139,8 +139,8 @@ await page.waitForTimeout(2500)
 check('triggers were written to the engine', writes.length > 0, String(writes.length))
 
 const names = (payload) => (payload?.selectedContacts ?? []).map((c) => c.name)
-const warningWrite = writes.find((w) => w.body?.title?.includes('(Warning)'))
-const criticalWrite = writes.find((w) => w.body?.title?.includes('(Critical)'))
+const warningWrite = writes.find((w) => /\bWarn\b/.test(w.body?.title ?? ''))
+const criticalWrite = writes.find((w) => /\bCrit\b/.test(w.body?.title ?? ''))
 check('both severity triggers exist', warningWrite != null && criticalWrite != null)
 
 check(
@@ -189,7 +189,7 @@ check(
 check('warning trigger deleted once nobody is in scope', deletes.length >= 1, String(deletes.length))
 check(
   'no warning payload re-sent after the delete',
-  !writes.slice(writesBefore).some((w) => w.body?.title?.includes('(Warning)')),
+  !writes.slice(writesBefore).some((w) => /\bWarn\b/.test(w.body?.title ?? '')),
 )
 
 // Re-scope Devi to both → the warning trigger comes back.
@@ -199,7 +199,7 @@ const writesMid = writes.length
 await saveDraft(2500)
 check(
   're-scoping recreates the warning trigger',
-  writes.slice(writesMid).some((w) => w.body?.title?.includes('(Warning)')),
+  writes.slice(writesMid).some((w) => /\bWarn\b/.test(w.body?.title ?? '')),
   JSON.stringify(writes.slice(writesMid).map((w) => w.body?.title)),
 )
 check('phase D console clean', errors.length === 0, JSON.stringify(errors))

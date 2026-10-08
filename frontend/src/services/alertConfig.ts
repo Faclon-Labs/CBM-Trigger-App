@@ -185,10 +185,15 @@ export function escalationRepeatCount(
   return Number.isInteger(count) && count >= 1 ? count : null
 }
 
-/** Human duration for email copy: "30 minutes", "1 hour", "2 hours". */
+/** Human duration for descriptions and warnings: "30 minutes", "1 hour", "2 hours". */
 export function durationLabel(level: Pick<EscalationLevel, 'time' | 'timeFormat'>): string {
   const unit = level.timeFormat === 'hour' ? 'hour' : 'minute'
   return `${level.time} ${unit}${level.time === 1 ? '' : 's'}`
+}
+
+/** Compact duration for trigger text and table cells: "30min", "1.5hr", "2hr". */
+export function compactDurationLabel(level: Pick<EscalationLevel, 'time' | 'timeFormat'>): string {
+  return `${level.time}${level.timeFormat === 'hour' ? 'hr' : 'min'}`
 }
 
 /** A level that actually escalates (not a chain-padding entry). */

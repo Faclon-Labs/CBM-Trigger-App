@@ -202,9 +202,9 @@ const browser = await chromium.launch()
   await page.close()
 }
 
-// The matrix whitelist rollback: with the setting OFF the rich copy goes out
-// again. Covered so the switch still works the day the platform genuinely
-// lifts the restriction (2026-08-31: it had not).
+// The sanitizer rollback: with the setting OFF the raw unit ("mm/s") goes
+// out again. Covered so the switch still works the day the platform
+// genuinely lifts the character restriction.
 {
   const { page, writes } = await openPage(browser, {
     alertConfig: configWith([{ time: 2, timeFormat: 'hour', recipients }]),
@@ -214,9 +214,9 @@ const browser = await chromium.launch()
   await page.waitForTimeout(3000)
   const m = writes.find((w) => w.body?.escalationMatrix?.length)?.body?.escalationMatrix?.[0]
   check(
-    'sanitizeTriggerText off: parens and em-dash reach the matrix again',
-    m?.title?.includes('(') === true && m?.message?.includes('—') === true,
-    JSON.stringify(m?.title),
+    'sanitizeTriggerText off: the raw unit reaches the matrix again',
+    m?.message?.includes('mm/s') === true,
+    JSON.stringify(m?.message),
   )
   await page.close()
 }

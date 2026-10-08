@@ -23,7 +23,7 @@ export interface AppSettings {
   /**
    * Make outgoing trigger text engine-safe: em dashes become ASCII hyphens
    * and units lose their special characters (mm/s → mm-s, m/s² → m-s2,
-   * °C → degree celsius) in the title/message of the base and every
+   * °C → degC) in the title/message of the base and every
    * escalation — the engine rejects those characters as "Invalid data".
    * Leave on unless the engine is known to accept them.
    */
