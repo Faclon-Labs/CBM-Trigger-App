@@ -61,6 +61,41 @@ const bulkPolicy = () => ({
   const midText = await page.locator('.page-header-actions').textContent()
   const progressVisible = /Syncing triggers \d+\/48/.test(midText ?? '')
   check('progress k/48 visible mid-run', progressVisible, midText)
+  // Remaining-time estimate joins the label once 3 writes have landed.
+  const midDone = Number(/Syncing triggers (\d+)\/48/.exec(midText ?? '')?.[1] ?? 0)
+  check(
+    'remaining-time estimate shown once 3 writes landed',
+    midDone < 3 || /· (under a minute|~\d+ (min|hr)( \d+ min)?) left/.test(midText ?? ''),
+    midText,
+  )
+  // The estimator and its formatting, deterministically.
+  const eta = await page.evaluate(() =>
+    Promise.all([import('/src/services/triggerSync.ts'), import('/src/features/inventory/format.ts')]).then(
+      ([sync, fmt]) => {
+        const now = 1_000_000
+        return {
+          early: sync.estimateRemainingMs({ done: 2, total: 48, startedAt: now - 2000 }, now),
+          steady: sync.estimateRemainingMs({ done: 3, total: 48, startedAt: now - 3000 }, now),
+          finished: sync.estimateRemainingMs({ done: 48, total: 48, startedAt: now - 3000 }, now),
+          under: fmt.formatRemaining(45_000),
+          mins: fmt.formatRemaining(4.2 * 60_000),
+          hours: fmt.formatRemaining(95 * 60_000),
+          exactHours: fmt.formatRemaining(120 * 60_000),
+        }
+      },
+    ),
+  )
+  check('ETA hidden before 3 writes', eta.early === null, eta.early)
+  check('ETA = elapsed × remaining ÷ done (3 done in 3s of 48 → 45s)', eta.steady === 45_000, eta.steady)
+  check('ETA null once every write is done', eta.finished === null, eta.finished)
+  check(
+    'ETA wording: under a minute / ~5 min / ~1 hr 35 min / ~2 hr',
+    eta.under === 'under a minute left' &&
+      eta.mins === '~5 min left' &&
+      eta.hours === '~1 hr 35 min left' &&
+      eta.exactHours === '~2 hr left',
+    eta,
+  )
   const unloadBlocked = await page.evaluate(
     () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
   )

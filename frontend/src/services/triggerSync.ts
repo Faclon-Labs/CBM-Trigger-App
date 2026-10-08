@@ -54,10 +54,17 @@ import { api, ApiError } from './iosense/api'
  */
 export type SyncStatus = 'idle' | 'pending' | 'syncing' | 'synced' | 'error'
 
+export interface SyncProgress {
+  done: number
+  total: number
+  /** When the engine writes of this run began (ms epoch) — the ETA base. */
+  startedAt: number
+}
+
 export interface TriggerSyncState {
   status: SyncStatus
   /** Engine-write progress of the current run; null outside 'syncing'. */
-  progress: { done: number; total: number } | null
+  progress: SyncProgress | null
   /**
    * 'pending' only: engine writes detected on load (e.g. an interrupted
    * bulk sync) that wait for an explicit "Sync now" click — the app never
@@ -161,6 +168,21 @@ export function getSyncState(): TriggerSyncState {
 export function subscribeSyncState(listener: (state: TriggerSyncState) => void): () => void {
   listeners.add(listener)
   return () => listeners.delete(listener)
+}
+
+/** Completed writes before the remaining-time estimate is shown at all. */
+const ETA_MIN_SAMPLE = 3
+
+/**
+ * Milliseconds the run still needs, from the average pace of the writes
+ * completed so far; null until ETA_MIN_SAMPLE writes have landed (a single
+ * slow first write would otherwise project hours).
+ */
+export function estimateRemainingMs(progress: SyncProgress, now: number): number | null {
+  const { done, total, startedAt } = progress
+  if (done < ETA_MIN_SAMPLE || done >= total) return null
+  const elapsed = Math.max(now - startedAt, 1)
+  return (elapsed * (total - done)) / done
 }
 
 /** InventoryPage keeps rows + contacts current (needed to build payloads). */
@@ -859,7 +881,8 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
   const limit = createLimiter(OPS_CONCURRENCY)
   let failedOps = 0
   let done = 0
-  setState({ progress: { done: 0, total: ops.length } })
+  const startedAt = Date.now()
+  setState({ progress: { done: 0, total: ops.length, startedAt } })
   const refBuffer: TriggerRefUpdate[] = []
   const flushRefs = (): Promise<void> =>
     refBuffer.length > 0 ? configBridge.applyTriggerRefs(refBuffer.splice(0)) : Promise.resolve()
@@ -1107,7 +1130,7 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
           )
         } finally {
           done++
-          setState({ progress: { done, total: ops.length } })
+          setState({ progress: { done, total: ops.length, startedAt } })
           // Batch the rest (update / toggle / delete refs): those ids are
           // already stored, so losing the buffer costs a re-check, never an
           // untracked trigger. Creates flushed themselves above.

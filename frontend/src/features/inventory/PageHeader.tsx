@@ -5,7 +5,13 @@ import { Spinner } from '@faclon-labs/design-sdk/Spinner'
 import { Indicator } from '@faclon-labs/design-sdk/Indicator'
 import { Tooltip } from '@faclon-labs/design-sdk/Tooltip'
 import type { AlertSaveState } from '../../hooks/useAlertConfig'
-import { getSyncState, subscribeSyncState } from '../../services/triggerSync'
+import {
+  estimateRemainingMs,
+  getSyncState,
+  subscribeSyncState,
+  type SyncProgress,
+} from '../../services/triggerSync'
+import { formatRemaining } from './format'
 
 interface PageHeaderProps {
   saveState: AlertSaveState
@@ -54,6 +60,38 @@ function SyncChip({ tone, label }: { tone: 'error' | 'warning' | 'positive'; lab
 }
 
 /**
+ * Progress label + bar of a running sync: "Syncing triggers 13/5680 · 0% ·
+ * ~45 min left". Owns a one-second ticker so the remaining-time estimate
+ * counts down between write completions; indeterminate while the run is
+ * still computing its operations.
+ */
+function SyncProgressBar({ progress }: { progress: SyncProgress | null }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  const { done = 0, total = 0 } = progress ?? {}
+  const pct = total > 0 ? Math.round((done / total) * 100) : null
+  const remaining = progress && pct != null ? estimateRemainingMs(progress, now) : null
+  const label =
+    pct == null
+      ? 'Syncing triggers…'
+      : `Syncing triggers ${done}/${total} · ${pct}%${remaining == null ? '' : ` · ${formatRemaining(remaining)}`}`
+  return (
+    <div className="sync-progress" data-testid="sync-progress">
+      <span className="sync-progress-label">{label}</span>
+      <span className={`sync-progress-track${pct == null ? ' is-indeterminate' : ''}`}>
+        <span
+          className="sync-progress-fill"
+          style={pct == null ? undefined : { transform: `scaleX(${pct / 100})` }}
+        />
+      </span>
+    </div>
+  )
+}
+
+/**
  * Trigger-engine sync status (independent of config persistence). Errors
  * and warnings open a per-issue panel (SyncIssuesDisclosure) on click;
  * the pending state syncs directly on click.
@@ -63,23 +101,7 @@ function SyncChip({ tone, label }: { tone: 'error' | 'warning' | 'positive'; lab
 function TriggerSyncStatus({ onRetry }: { onRetry: () => void }) {
   const state = useSyncExternalStore(subscribeSyncState, getSyncState)
   if (state.status === 'idle') return null
-  if (state.status === 'syncing') {
-    const { done = 0, total = 0 } = state.progress ?? {}
-    const pct = total > 0 ? Math.round((done / total) * 100) : null
-    return (
-      <div className="sync-progress" data-testid="sync-progress">
-        <span className="sync-progress-label">
-          {pct == null ? 'Syncing triggers…' : `Syncing triggers ${done}/${total} · ${pct}%`}
-        </span>
-        <span className={`sync-progress-track${pct == null ? ' is-indeterminate' : ''}`}>
-          <span
-            className="sync-progress-fill"
-            style={pct == null ? undefined : { transform: `scaleX(${pct / 100})` }}
-          />
-        </span>
-      </div>
-    )
-  }
+  if (state.status === 'syncing') return <SyncProgressBar progress={state.progress} />
   if (state.status === 'pending') {
     // Detected on load (e.g. an interrupted bulk sync) — engine writes wait
     // for this explicit click; the app never writes just from being opened.
