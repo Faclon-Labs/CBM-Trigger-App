@@ -1,12 +1,21 @@
 import { api } from './iosense/api'
-import { CBM_LEVELS, eventCategoryNames, type CbmLevel, type CbmSensorKey } from '../config/cbm'
-import { isConfiguredBase, type CbmAlertConfig } from './alertConfig'
+import {
+  CBM_LEVELS,
+  ESCALATION_CATEGORY_COLOR,
+  ESCALATION_CATEGORY_NAMES,
+  escalationCategoryName,
+  eventCategoryNames,
+  type CbmLevel,
+  type CbmSensorKey,
+} from '../config/cbm'
+import { isConfiguredBase, isConfiguredLevel, type CbmAlertConfig } from './alertConfig'
 
 /**
  * ENMS event categories, used as trigger eventTags. Category ids differ per
  * account while the NAMES are fixed ("Velocity Warning", "Aceleration
- * Critical", …), so ids are resolved at runtime by exact name — and created
- * on the account when missing, so a fresh account needs no manual ENMS setup.
+ * Critical", "1st Escalation", …), so ids are resolved at runtime by exact
+ * name — and created on the account when missing, so a fresh account needs
+ * no manual ENMS setup.
  *
  * functionIDs: getAllEventCategory (GET /account/event),
  * createEventCategory (POST /account/event).
@@ -92,11 +101,11 @@ const CATEGORY_IMG =
 /** uid must be unique per category; Date.now() alone can collide in a loop. */
 let uidSequence = 0
 
-async function createEventCategory(name: string, severity: CbmLevel): Promise<void> {
+async function createEventCategory(name: string, color: string): Promise<void> {
   const response = await api.post<{ success: boolean }>('/account/event', {
     name,
     description: name,
-    color: SEVERITY_COLORS[severity],
+    color,
     icon: 'warning',
     iconType: 'outlined',
     img: CATEGORY_IMG,
@@ -109,35 +118,58 @@ async function createEventCategory(name: string, severity: CbmLevel): Promise<vo
 }
 
 /**
+ * Escalation category ids for levels 1..levelCount (index 0 = first level);
+ * null where the account has no such category or the level has no name.
+ */
+export function resolveEscalationCategoryIds(
+  categories: Map<string, string>,
+  levelCount: number,
+): (string | null)[] {
+  return Array.from({ length: levelCount }, (_, index) => {
+    const name = escalationCategoryName(index + 1)
+    return name ? resolveCategoryId(categories, [name]) : null
+  })
+}
+
+/**
  * Create every category the config's policies need but the account lacks,
- * then return a map that includes the new ids. Only sensors with a
- * configured base are considered (the same gate as the desired-trigger
- * computation). A failed create warns and leaves that trigger untagged —
- * it does not block the sync.
+ * then return a map that includes the new ids: the sensor-severity pair of
+ * every sensor with a configured base (the same gate as the desired-trigger
+ * computation) and the escalation categories for the levels those policies
+ * use. A failed create warns and leaves that trigger untagged — it does not
+ * block the sync.
  */
 export async function ensureEventCategories(
   config: CbmAlertConfig,
   categories: Map<string, string>,
   warnings: string[],
 ): Promise<Map<string, string>> {
-  const missing = new Map<string, CbmLevel>()
+  const missing = new Map<string, string>()
+  let deepestLevel = 0
   for (const sensors of Object.values(config.devices)) {
     for (const [sensor, entry] of Object.entries(sensors)) {
       if (!entry || !isConfiguredBase(entry.base)) continue
       for (const severity of CBM_LEVELS) {
         const names = eventCategoryNames(sensor as CbmSensorKey, severity)
         if (resolveCategoryId(categories, names) == null) {
-          missing.set(names[0], severity)
+          missing.set(names[0], SEVERITY_COLORS[severity])
         }
       }
+      deepestLevel = Math.max(deepestLevel, entry.escalations.filter(isConfiguredLevel).length)
+    }
+  }
+  for (let level = 1; level <= Math.min(deepestLevel, ESCALATION_CATEGORY_NAMES.length); level++) {
+    const name = escalationCategoryName(level)
+    if (name && resolveCategoryId(categories, [name]) == null) {
+      missing.set(name, ESCALATION_CATEGORY_COLOR)
     }
   }
   if (missing.size === 0) return categories
 
   let created = false
-  for (const [name, severity] of missing) {
+  for (const [name, color] of missing) {
     try {
-      await createEventCategory(name, severity)
+      await createEventCategory(name, color)
       created = true
     } catch (cause) {
       warnings.push(

@@ -1,7 +1,8 @@
 /**
  * ENMS category auto-creation: an account with NO event categories gets the
  * ones its policies need created at sync time (POST /account/event), and the
- * triggers then carry the new ids in eventTags — no manual ENMS setup.
+ * triggers then carry the new ids in eventTags — no manual ENMS setup. A
+ * policy with an escalation level also gets its "1st Escalation" category.
  */
 import { chromium } from 'playwright'
 import { stubPlatform, trackErrors } from './stub-routes.mjs'
@@ -18,7 +19,7 @@ const alertConfig = {
       velocity: {
         enabled: true,
         base: { time: 30, timeFormat: 'minute', recipients },
-        escalations: [],
+        escalations: [{ time: 60, timeFormat: 'minute', recipients }],
       },
     },
   },
@@ -41,11 +42,12 @@ await page.waitForTimeout(800)
 await page.locator('.sync-status-button').click()
 await page.waitForTimeout(3500)
 
-// The velocity policy needs Warning + Critical → exactly two creations.
+// The velocity policy needs Warning + Critical, and its one level needs
+// "1st Escalation" → exactly three creations (no 2nd/3rd without those levels).
 const names = counters.eventCreates.map((b) => b?.name).sort()
 check(
-  'both missing velocity categories are created',
-  JSON.stringify(names) === JSON.stringify(['Velocity Critical', 'Velocity Warning']),
+  'missing velocity categories and the 1st Escalation category are created',
+  JSON.stringify(names) === JSON.stringify(['1st Escalation', 'Velocity Critical', 'Velocity Warning']),
   JSON.stringify(names),
 )
 
@@ -59,6 +61,11 @@ check(
   'critical category uses the red colour',
   byName('Velocity Critical')?.color === '#E34935',
   JSON.stringify(byName('Velocity Critical')),
+)
+check(
+  'escalation category uses the neutral escalation colour',
+  byName('1st Escalation')?.color === '#2563EB',
+  JSON.stringify(byName('1st Escalation')),
 )
 check(
   'category body carries icon, shape and a numeric uid',
@@ -86,6 +93,15 @@ check(
   posts.every((w) => w.body.eventTags.length === 1 && String(w.body.eventTags[0]).startsWith('ev-created-')),
   JSON.stringify(posts.map((w) => w.body.eventTags)),
 )
+const escalationId = counters.eventCreates.length > 0 ? `ev-created-${counters.eventCreates.findIndex((b) => b?.name === '1st Escalation') + 1}` : null
+check(
+  'escalation entries carry the sensor tag plus the created 1st Escalation id',
+  posts.every((w) => {
+    const tags = w.body.escalationMatrix?.[0]?.eventTags
+    return Array.isArray(tags) && tags.length === 2 && tags[0] === w.body.eventTags[0] && tags[1] === escalationId
+  }),
+  JSON.stringify(posts.map((w) => w.body.escalationMatrix?.[0]?.eventTags)),
+)
 
 // Second pass: a config edit re-runs the reconcile; everything exists now,
 // so no further creations. (The sync button is gone once synced — trigger
@@ -104,4 +120,31 @@ check(
 )
 
 check('console clean', errors.length === 0, JSON.stringify(errors))
+await page.close()
+
+// A policy WITHOUT levels never creates escalation categories.
+{
+  const page2 = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const errors2 = trackErrors(page2)
+  const counters2 = await stubPlatform(page2, {
+    alertConfig: {
+      version: 1,
+      devices: { FLVM_A1811: { velocity: { enabled: true, base: { time: 30, timeFormat: 'minute', recipients }, escalations: [] } } },
+    },
+    eventCategories: [],
+  })
+  await page2.goto(`${BASE_URL}/?token=one-time`)
+  await page2.getByTestId('inventory-table').waitFor({ timeout: 15000 })
+  await page2.waitForTimeout(800)
+  await page2.locator('.sync-status-button').click()
+  await page2.waitForTimeout(3500)
+  const names2 = counters2.eventCreates.map((b) => b?.name).sort()
+  check(
+    'no escalation category without an escalation level',
+    JSON.stringify(names2) === JSON.stringify(['Velocity Critical', 'Velocity Warning']),
+    JSON.stringify(names2),
+  )
+  check('phase 2 console clean', errors2.length === 0, JSON.stringify(errors2))
+  await page2.close()
+}
 await browser.close()

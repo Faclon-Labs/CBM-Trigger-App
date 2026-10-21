@@ -46,6 +46,37 @@ export const ASSET_PROPERTIES = [
 export const makeDevice = (devID, devName, properties = DEVICE_PROPERTIES) =>
   device(devID, devName, properties)
 
+/** Category ids the app resolves for each sensor/severity and escalation level. */
+const EVENT_TAG_IDS = {
+  velocity: { warning: 'ev1', critical: 'ev2' },
+  acceleration: { warning: 'ev3', critical: 'ev4' },
+  noise: { warning: 'ev5', critical: 'ev6' },
+  temperature: { warning: 'ev7', critical: 'ev8' },
+}
+const ESCALATION_TAG_IDS = ['ev9', 'ev10', 'ev11']
+
+let seededEvents = 0
+/**
+ * One ENMS event-log entry as the platform returns it. `level` > 0 adds the
+ * escalation tag; `tags` overrides the tag list entirely (foreign events).
+ */
+export function makeEvent({ id, devID, sensor = 'velocity', severity = 'warning', level = 0, at, isRead = 'yes', message, tags, durationMs = 60_000 }) {
+  const eventTags = tags ?? [EVENT_TAG_IDS[sensor][severity], ...(level > 0 ? [ESCALATION_TAG_IDS[level - 1]] : [])]
+  const created = new Date(at)
+  return {
+    _id: id ?? `evt-${++seededEvents}`,
+    devID,
+    message: message ?? `${sensor} ${severity}${level > 0 ? ` esc ${level}` : ''} on ${devID}`,
+    eventTags,
+    createdOn: created.toISOString(),
+    day: created.toUTCString().slice(0, 3),
+    date: created.toISOString().slice(0, 10),
+    time: created.toISOString().slice(11, 19),
+    triggerDuration: durationMs,
+    isRead,
+  }
+}
+
 const device = (devID, devName, properties = DEVICE_PROPERTIES) => ({
   devID,
   devName,
@@ -144,6 +175,9 @@ export const EVENT_CATEGORIES = [
   { _id: 'ev6', name: 'Noise Critical' },
   { _id: 'ev7', name: 'Temperature Warning' },
   { _id: 'ev8', name: 'Temperature Critical' },
+  { _id: 'ev9', name: '1st Escalation' },
+  { _id: 'ev10', name: '2nd Escalation' },
+  { _id: 'ev11', name: '3rd Escalation' },
 ]
 
 /**
@@ -283,6 +317,10 @@ export async function stubPlatform(
     /** Override the account's ENMS categories; [] = fresh account. */
     eventCategories = null,
     extraChildren = [],
+    /** ENMS event-log entries (makeEvent); filtered by the request's range. */
+    eventLog = [],
+    /** Make the event-log request fail: { times: n | 'always', status? }. */
+    eventLogFail = null,
     engine = createEngine(),
   } = {},
 ) {
@@ -313,10 +351,17 @@ export async function stubPlatform(
     legacyWrites: 0,
     /** Bare-list requests (never counted as engine writes). */
     lists: 0,
+    /** Event-log page requests and the last range body sent. */
+    eventLogCalls: 0,
+    lastEventLogBody: null,
     userConfigFailures: 0,
     /** Change the save-failure switch mid-test ("fix the save"). */
     setUserConfigFail: (next) => {
       userConfigFail = next
+    },
+    eventLogFailures: 0,
+    setEventLogFail: (next) => {
+      eventLogFail = next
     },
   }
   /** Live trigger titles by id (duplicate-title simulation). */
@@ -568,6 +613,36 @@ export async function stubPlatform(
     r.fulfill({
       contentType: 'application/json',
       body: JSON.stringify({ success: true, data: liveEventCategories }),
+    })
+  })
+  await page.route('**/iosense-api/account/enms/eventLogger/**', (r) => {
+    counters.eventLogCalls++
+    const body = r.request().postDataJSON() ?? {}
+    counters.lastEventLogBody = body
+    if (eventLogFail && (eventLogFail.times === 'always' || counters.eventLogFailures < (eventLogFail.times ?? 1))) {
+      counters.eventLogFailures++
+      r.fulfill({ status: eventLogFail.status ?? 500, contentType: 'text/plain', body: 'event log unavailable' })
+      return
+    }
+    const [pageNo, count] = r
+      .request()
+      .url()
+      .split('/eventLogger/')[1]
+      .split('?')[0]
+      .split('/')
+      .map(Number)
+    const start = body.startTime ? Date.parse(body.startTime) : -Infinity
+    const end = body.endTime ? Date.parse(body.endTime) : Infinity
+    const matched = eventLog
+      .filter((e) => {
+        const at = Date.parse(e.createdOn)
+        return at >= start && at <= end
+      })
+      .sort((a, b) => Date.parse(b.createdOn) - Date.parse(a.createdOn))
+    const slice = matched.slice((pageNo - 1) * count, pageNo * count)
+    r.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({ success: true, data: { totalCount: matched.length, data: slice } }),
     })
   })
   await page.route('**/iosense-api/account/deviceData/getLastDPsofDevicesAndSensorProcessed', (r) => {

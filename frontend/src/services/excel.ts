@@ -256,7 +256,7 @@ function maxEscalations(rows: DeviceInventoryRow[], config: CbmAlertConfig, sens
   )
 }
 
-function downloadBuffer(buffer: ArrayBuffer, filename: string) {
+export function downloadBuffer(buffer: ArrayBuffer, filename: string) {
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   })
@@ -878,4 +878,44 @@ export async function parseLimitsUpload(
   })
 
   return result
+}
+
+/** One fired alert as the analysis export writes it. */
+export interface AlertExportRow {
+  time: string
+  device: string
+  devID: string
+  area: string
+  assetType: string
+  sensor: string
+  severity: string
+  level: string
+  duration: string
+  read: string
+  message: string
+}
+
+/** Alert Analysis → "cbm-alerts-<range>.xlsx": the filtered alert rows. */
+export async function exportAlerts(rows: AlertExportRow[], filename: string): Promise<void> {
+  const ExcelJS = (await import('exceljs')).default
+  const workbook = new ExcelJS.Workbook()
+  const sheet = workbook.addWorksheet('Alerts')
+  sheet.views = [{ state: 'frozen', ySplit: 1 }]
+  sheet.columns = [
+    { header: 'Time', key: 'time', width: 20 },
+    { header: 'Device', key: 'device', width: 30 },
+    { header: 'Device ID', key: 'devID', width: 16 },
+    { header: 'Area', key: 'area', width: 18 },
+    { header: 'Asset Type', key: 'assetType', width: 14 },
+    { header: 'Sensor', key: 'sensor', width: 14 },
+    { header: 'Severity', key: 'severity', width: 10 },
+    { header: 'Level', key: 'level', width: 10 },
+    { header: 'Duration', key: 'duration', width: 12 },
+    { header: 'Acknowledged', key: 'read', width: 14 },
+    { header: 'Message', key: 'message', width: 44 },
+  ]
+  sheet.getRow(1).font = { bold: true }
+  for (const row of rows) sheet.addRow(row)
+  const buffer = await workbook.xlsx.writeBuffer()
+  downloadBuffer(buffer as ArrayBuffer, filename)
 }

@@ -150,6 +150,20 @@ export const CBM_CONFIG: CbmConfig = {
   },
 }
 
+/**
+ * ENMS categories tagged onto escalation entries so a fired escalation is
+ * identifiable in the event log; index 0 is the first level. Levels beyond
+ * this list carry only the sensor category.
+ */
+export const ESCALATION_CATEGORY_NAMES = ['1st Escalation', '2nd Escalation', '3rd Escalation'] as const
+
+/** Tile colour for the escalation categories (neutral, unlike severities). */
+export const ESCALATION_CATEGORY_COLOR = '#2563EB'
+
+export function escalationCategoryName(level: number): string | null {
+  return ESCALATION_CATEGORY_NAMES[level - 1] ?? null
+}
+
 /** All candidate category names (primary + alias spellings), in order. */
 export function eventCategoryNames(sensor: CbmSensorKey, level: CbmLevel): string[] {
   const config = CBM_CONFIG.sensors[sensor]

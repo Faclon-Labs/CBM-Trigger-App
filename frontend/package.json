@@ -13,6 +13,8 @@
   "dependencies": {
     "@faclon-labs/design-sdk": "^0.7.13",
     "exceljs": "^4.4.0",
+    "highcharts": "^12.6.0",
+    "highcharts-react-official": "^3.2.3",
     "lucide-react": "^1.28.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",

@@ -151,7 +151,10 @@ await page.getByRole('checkbox', { name: 'Select Drive Motor A1811' }).click({ f
 await page.locator('.bulk-action-bar').getByRole('button', { name: 'Apply Escalation' }).click()
 const modal = page.locator('.bulk-escalation')
 await modal.waitFor()
-await modal.getByTestId('bulk-slot-picker').getByRole('button', { name: '2nd Escalation' }).click()
+await modal.getByRole('combobox', { name: 'Notification' }).click()
+await page.waitForTimeout(200)
+await page.getByRole('menuitemradio', { name: '2nd Escalation' }).click()
+await page.waitForTimeout(200)
 const bulkError = modal.locator('.buffer-row .fds-field-footer__text--error')
 await modal.locator('.buffer-row input').fill('15')
 await page.waitForTimeout(100)
@@ -204,16 +207,17 @@ check(
   await halfError(critField).textContent(),
 )
 
-// 45min clears the warning chain but is still under the 2hr critical base.
-await warnField.locator('input[type=number]').fill('45')
+// 60min clears the warning chain (2 × the 30min base) but is still under the
+// 2hr critical base. Each half must be a whole multiple of its own base.
+await warnField.locator('input[type=number]').fill('60')
 await page.waitForTimeout(150)
-check('warning half accepted at 45min', (await halfError(warnField).count()) === 0)
+check('warning half accepted at 60min', (await halfError(warnField).count()) === 0, await halfError(warnField).allTextContents())
 check('critical half still flagged', (await halfError(critField).count()) === 1)
 
-await critField.locator('input[type=number]').fill('3')
+await critField.locator('input[type=number]').fill('4')
 await critField.getByRole('button', { name: 'Hours' }).click()
 await page.waitForTimeout(150)
-check('critical half accepted at 3hr', (await halfError(critField).count()) === 0)
+check('critical half accepted at 4hr (2 × the 2hr base)', (await halfError(critField).count()) === 0, await halfError(critField).allTextContents())
 await page.keyboard.press('Escape')
 
 console.log('console errors:', JSON.stringify(errors))

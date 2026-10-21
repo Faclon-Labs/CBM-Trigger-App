@@ -335,6 +335,11 @@ export interface BuildTriggerInput {
   contacts: Contact[]
   /** Resolved ENMS category id for this sensor+severity; null → no tag. */
   eventCategoryId: string | null
+  /**
+   * Resolved escalation category ids, index = matrix level number - 1; a
+   * missing or null entry leaves that level with the sensor tag only.
+   */
+  escalationCategoryIds: (string | null)[]
   /** Last calibrated value for scope, already stringified; null → "0". */
   lastValue: string | null
   /** 'on' for enabled policies; 'off' keeps a disabled trigger silenced. */
@@ -517,7 +522,11 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
       ),
       messageType: 'createMessage',
       selectedContacts: levelContacts.resolved,
-      eventTags: [],
+      // Both tags: the alert classification and the level, so a fired
+      // escalation is countable in the event log.
+      eventTags: [input.eventCategoryId, input.escalationCategoryIds[levelNumber - 1] ?? null].filter(
+        (id): id is string => id != null,
+      ),
       type: 'occurrenceWithTill',
       condition: {
         // occValue = base repeats; time/timeFormat = the level's own duration.

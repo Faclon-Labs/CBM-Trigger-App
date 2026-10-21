@@ -156,6 +156,9 @@ export function useInventoryFilters(
     filters,
     setFilters,
     clearFilters: () => setFilters((f) => ({ ...EMPTY_FILTERS, sensor: f.sensor })),
+    /** Show exactly one device on one sensor (cross-page deep link). */
+    focusDevice: (devID: string, sensor: CbmSensorKey) =>
+      setFilters({ ...EMPTY_FILTERS, sensor, searchTerms: [devID] }),
     filtered,
     areaOptions,
     assetTypeOptions,

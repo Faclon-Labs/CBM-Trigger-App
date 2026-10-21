@@ -16,7 +16,12 @@ import {
 import type { DeviceInventoryRow } from './cbmParser'
 import { contactByKey, type Contact } from './contacts'
 import { escalationTiming, settingsFingerprint } from './appSettings'
-import { ensureEventCategories, resolveCategoryId, resolveEventCategoryIds } from './eventCategories'
+import {
+  ensureEventCategories,
+  resolveCategoryId,
+  resolveEscalationCategoryIds,
+  resolveEventCategoryIds,
+} from './eventCategories'
 import {
   buildTriggerPayload,
   createTrigger,
@@ -125,6 +130,8 @@ interface DesiredTrigger {
   row: DeviceInventoryRow
   entry: SensorAlertEntry
   categoryId: string | null
+  /** Escalation category ids by matrix level (index 0 = first level). */
+  escalationCategoryIds: (string | null)[]
   /** 'on' when the policy is enabled; 'off' silences without deleting. */
   state: 'on' | 'off'
   hash: string
@@ -163,6 +170,11 @@ function setState(next: Partial<TriggerSyncState>): void {
 
 export function getSyncState(): TriggerSyncState {
   return state
+}
+
+/** The live alert config as the hook holds it; null before the bridge exists. */
+export function getLatestConfigSnapshot(): CbmAlertConfig | null {
+  return bridge?.getLatestConfig() ?? null
 }
 
 export function subscribeSyncState(listener: (state: TriggerSyncState) => void): () => void {
@@ -265,7 +277,11 @@ function slotHash(
   entry: SensorAlertEntry,
   contacts: Contact[],
   categoryId: string | null,
+  escalationCategoryIds: (string | null)[],
 ): string {
+  // Matrix level numbers skip levels with no recipient in this severity's
+  // scope, exactly as the payload does.
+  let matrixLevel = 0
   return djb2(
     JSON.stringify([
       TRIGGER_BUILDER_VERSION,
@@ -293,6 +309,10 @@ function slotHash(
         .filter(isConfiguredLevel)
         .map((level) => {
           const condition = durationFor(level, severity)
+          const inScope = level.recipients.some((key) =>
+            recipientInSeverity(key, entry.severities, severity),
+          )
+          const escalationCategoryId = inScope ? escalationCategoryIds[matrixLevel++] ?? '' : ''
           return [
             // The value actually SENT — under 'baseRepeats' that is the base
             // multiple, so changing the base's duration re-syncs its levels.
@@ -302,6 +322,8 @@ function slotHash(
             condition.time,
             condition.timeFormat,
             sortedResolvedEmails(level.recipients, contacts, entry, severity),
+            // Inside the per-level tuple so level-less slots hash unchanged.
+            escalationCategoryId,
           ]
         }),
       categoryId ?? '',
@@ -369,6 +391,10 @@ export function computeDesiredTriggers(
           }
           // Tolerant match: exact name, alias spellings, then case-insensitive.
           const categoryId = resolveCategoryId(categories, eventCategoryNames(sensor, severity))
+          const escalationCategoryIds = resolveEscalationCategoryIds(
+            categories,
+            entry.escalations.filter(isConfiguredLevel).length,
+          )
           desired.push({
             devID: row.devID,
             sensor,
@@ -378,8 +404,11 @@ export function computeDesiredTriggers(
             row,
             entry,
             categoryId,
+            escalationCategoryIds,
             state: entry.enabled ? 'on' : 'off',
-            hash: slotHash(row.devID, sensor, channel, severity, limit, entry, contacts, categoryId),
+            hash: slotHash(
+              row.devID, sensor, channel, severity, limit, entry, contacts, categoryId, escalationCategoryIds,
+            ),
           })
         }
       }
@@ -991,6 +1020,7 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
             entry: slot.entry,
             contacts,
             eventCategoryId: slot.categoryId,
+            escalationCategoryIds: slot.escalationCategoryIds,
             state: slot.state,
             lastValue: lastValues.get(`${slot.devID}|${slot.channel}`) ?? null,
           }

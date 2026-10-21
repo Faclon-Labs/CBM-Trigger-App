@@ -11,6 +11,12 @@
         ],
         "createdAt": "2026-09-16T13:36:46.181Z",
         "reason": "assistant triage: intentional accent rails from the user-approved 2026-08-07 mockup-parity design (page-header left rail, KPI top tone rail); shipped and reviewed in screenshots for weeks"
+      },
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-10-17T12:29:42.192Z",
+        "reason": "Faclon design system (claude.ai design system server rules): only TASA Orbiter and Inter may be used; Inter is the app's mandated UI face"
       }
     ]
   }

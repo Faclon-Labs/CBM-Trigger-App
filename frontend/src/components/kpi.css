@@ -1,0 +1,133 @@
+/* KPI strip — shared by the trigger and analysis pages. Tokens come from the
+   :root layer in features/inventory/inventory.css. */
+
+/* The track count is stepped rather than auto-fit: auto-fit orphans the
+   remainder on its own row, whereas 6 → 3 → 2 and 4 → 2 always divide. */
+.kpi-strip {
+  display: grid;
+  gap: var(--spacing-12, 12px);
+}
+
+.kpi-strip-6 {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.kpi-strip-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@media (max-width: 1240px) {
+  .kpi-strip-6 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .kpi-strip-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .kpi-strip-6,
+  .kpi-strip-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.kpi-strip .fds-card {
+  border-radius: var(--r-card);
+  padding: 0;
+  overflow: hidden;
+  height: 100%;
+  transition: transform var(--motion-fast), box-shadow var(--motion-fast);
+}
+
+/* The SDK card body carries its own padding — the metric row owns it here. */
+.kpi-strip .fds-card__body,
+.kpi-strip .fds-card-body {
+  padding: 0;
+}
+
+.kpi-strip .fds-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-2);
+}
+
+.kpi-metric {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-12, 12px);
+  padding: var(--spacing-12, 12px) var(--spacing-16, 16px);
+}
+
+/* Tone rail along the top edge + a matching wash behind the tile. */
+.kpi-metric::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: var(--kpi-tone, var(--tone-accent));
+}
+
+.kpi-metric-blue { --kpi-tone: var(--tone-accent); background: var(--tint-accent); }
+.kpi-metric-green { --kpi-tone: var(--tone-positive); background: var(--tint-positive); }
+.kpi-metric-gray { --kpi-tone: var(--border-gray-default, #cbd5e1); background: var(--tint-neutral); }
+.kpi-metric-amber { --kpi-tone: var(--tone-notice); background: var(--tint-notice); }
+.kpi-metric-red { --kpi-tone: var(--tone-negative); background: var(--tint-negative); }
+.kpi-metric-violet { --kpi-tone: var(--tone-violet); background: var(--tint-violet); }
+
+.kpi-metric-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.kpi-number {
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-number-blue { color: var(--tone-accent); }
+.kpi-number-green { color: var(--tone-positive); }
+.kpi-number-gray { color: var(--text-default-primary, #27272a); }
+.kpi-number-amber { color: var(--tone-notice); }
+.kpi-number-red { color: var(--tone-negative); }
+.kpi-number-violet { color: var(--tone-violet); }
+
+.kpi-metric-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-default-primary, #27272a);
+  white-space: nowrap;
+}
+
+.kpi-metric-scope {
+  font-size: 11px;
+  color: var(--text-default-tertiary, #a1a1aa);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Comparison notes: more alerts than before is the bad direction. */
+.kpi-note-up { color: var(--tone-negative); }
+.kpi-note-down { color: var(--tone-positive); }
+
+.kpi-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  flex-shrink: 0;
+  background: var(--surface-default, #fff);
+  color: var(--kpi-tone, var(--tone-accent));
+  box-shadow: var(--shadow-1);
+}
+
+.kpi-icon-gray { color: var(--text-default-secondary, #5f5f66); }

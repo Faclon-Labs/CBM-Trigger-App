@@ -38,7 +38,14 @@ import { boundsFor, isConfiguredBase, isConfiguredLevel } from './validation'
 import './inventory.css'
 import './inventory-table.css'
 
-export function InventoryPage() {
+/** A device another page asked to show; `seq` makes repeats re-apply. */
+export interface FocusRequest {
+  devID: string
+  sensor: CbmSensorKey
+  seq: number
+}
+
+export function InventoryPage({ request = null }: { request?: FocusRequest | null }) {
   const { rows, areaOptions: assetAreaOptions, status, error, refresh } = useDeviceInventory()
   const {
     config,
@@ -58,11 +65,18 @@ export function InventoryPage() {
     filters,
     setFilters,
     clearFilters,
+    focusDevice,
     filtered,
     areaOptions,
     assetTypeOptions,
     limitOptions,
   } = useInventoryFilters(rows, assetAreaOptions, getEntry)
+
+  useEffect(() => {
+    if (request) focusDevice(request.devID, request.sensor)
+    // Only a NEW request (seq) re-applies; focusDevice is stable per render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request?.seq])
 
   /** Toggle a value in the Warning/Critical column's Excel-style filter. */
   const toggleLimitFilter = (bound: 'warning' | 'critical', value: number | null) => {

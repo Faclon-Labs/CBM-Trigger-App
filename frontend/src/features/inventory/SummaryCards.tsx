@@ -1,7 +1,5 @@
-import type { LucideIcon } from 'lucide-react'
 import { Activity, ShieldCheck, PauseCircle, AlertTriangle, AlertOctagon, Hourglass } from 'lucide-react'
-import { Card } from '@faclon-labs/design-sdk/Card'
-import { CardBody } from '@faclon-labs/design-sdk/CardBody'
+import { KpiStrip, type KpiItem } from '../../components/KpiStrip'
 import type { InventorySummary } from './summary'
 
 interface SummaryCardsProps {
@@ -15,8 +13,8 @@ interface MetricSpec {
   key: keyof InventorySummary | 'pending'
   label: string
   scope: 'all' | 'sensor' | 'bulk'
-  tone: 'blue' | 'green' | 'gray' | 'amber' | 'red' | 'violet'
-  icon: LucideIcon
+  tone: KpiItem['tone']
+  icon: KpiItem['icon']
 }
 
 const METRICS: MetricSpec[] = [
@@ -28,34 +26,15 @@ const METRICS: MetricSpec[] = [
   { key: 'pending', label: 'Pending changes', scope: 'bulk', tone: 'violet', icon: Hourglass },
 ]
 
-/**
- * Metric tiles: one design-sdk Card per number, tinted by tone — colored
- * value + label left, icon medallion right, accent rail along the top.
- */
+/** The trigger page's six policy metrics on the shared KPI strip. */
 export function SummaryCards({ summary, sensorLabel, pendingCount }: SummaryCardsProps) {
-  return (
-    <div className="kpi-strip" data-testid="summary-cards">
-      {METRICS.map(({ key, label, scope, tone, icon: Icon }) => {
-        const value = key === 'pending' ? pendingCount : summary[key]
-        return (
-          <Card key={key}>
-            <CardBody>
-              <div className={`kpi-metric kpi-metric-${tone}`}>
-                <div className="kpi-metric-text">
-                  <span className={`kpi-number kpi-number-${tone}`}>{value}</span>
-                  <span className="kpi-metric-label">{label}</span>
-                  <span className="kpi-metric-scope">
-                    {scope === 'all' ? 'All sensors' : scope === 'bulk' ? 'Bulk updates' : sensorLabel}
-                  </span>
-                </div>
-                <span className={`kpi-icon kpi-icon-${tone}`} aria-hidden="true">
-                  <Icon size={18} />
-                </span>
-              </div>
-            </CardBody>
-          </Card>
-        )
-      })}
-    </div>
-  )
+  const items: KpiItem[] = METRICS.map(({ key, label, scope, tone, icon }) => ({
+    key,
+    label,
+    tone,
+    icon,
+    value: key === 'pending' ? pendingCount : summary[key],
+    note: scope === 'all' ? 'All sensors' : scope === 'bulk' ? 'Bulk updates' : sensorLabel,
+  }))
+  return <KpiStrip items={items} columns={6} testId="summary-cards" />
 }

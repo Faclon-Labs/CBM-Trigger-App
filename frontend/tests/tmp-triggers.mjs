@@ -165,6 +165,14 @@ const browser = await chromium.launch()
     matrix?.[0]?.description,
   )
   check('matrix contacts resolved (Vijay)', matrix?.[0]?.selectedContacts?.[0]?._id === 'c2', matrix?.[0]?.selectedContacts)
+  check(
+    'matrix eventTags carry the sensor-severity tag AND the 1st Escalation tag',
+    editPuts.every((w) => {
+      const tags = w.body.escalationMatrix?.[0]?.eventTags
+      return Array.isArray(tags) && tags.length === 2 && ['ev1', 'ev2'].includes(tags[0]) && tags[1] === 'ev9'
+    }),
+    editPuts.map((w) => w.body.escalationMatrix?.[0]?.eventTags),
+  )
   check('activeEscalation true with matrix', editPuts[0]?.body.activeEscalation === true)
 
   // Refs keep the SAME ids (in-place update), hash refreshed, state on.

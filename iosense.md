@@ -24,6 +24,9 @@ an `organisation` header; base URL and organisation come from `.env`
 | Account contacts (recipient picker + trigger `selectedContacts`) | `GET /account/contact` | `services/contacts.ts` |
 | ↳ contacts carry `emails[]` AND `mobiles[]`; a contact with only a number is kept and keyed by `_id` (see delivery channel below) | | |
 | Contact groups (merged into contacts so group-only members resolve) | `POST /account/groupContact/fetch` | `services/contactGroups.ts` |
+| `getEventLogsByTimeRange` — fired alerts for the Analysis page; body `{startTime, endTime, timezone}`, response `data.{totalCount, data[]}` of `{_id, devID, message, eventTags[], createdOn, date, time, day, triggerDuration, isRead}`; paged `count` 500, 4 pages in flight; ONE request covers the window plus the previous window of equal length (comparisons). Unconfirmed live: date encoding and the max `count` — `PAGE_SIZE`/`parsePage` in `services/eventLog.ts` are the single edit point | `PUT /account/enms/eventLogger/{page}/{count}` | `services/eventLog.ts` |
+| Mark alerts as read (acknowledge) — **endpoint not yet captured**; `ACK_ENDPOINT` in `services/eventLog.ts` is null and every acknowledge control stays hidden until it is filled | (unknown) | `services/eventLog.ts` |
+| Analysis counts **incidents**, not log entries (2026-10-21): each escalation entry (`level` ≥ 1 from its escalation tag or `Esc{n}` title) folds into the latest earlier base entry with the same devID + sensor + severity (`buildIncidents` in `features/analysis/analytics.ts`); an incident is unread if any entry in its chain is. `triggerDuration` = time above the limit before firing (not time in alarm). No new endpoint | (derived from `getEventLogsByTimeRange`) | `features/analysis/analytics.ts` |
 | Areas: read from the first asset "Filter N" property (1→2→3) with ≥2 distinct values — a single common name or empty filter is skipped; chosen once per load in `selectAreaFilterKey` | (asset list metadata) | `services/assets.ts` |
 
 ## Alert config persistence (configType `AISDK`, key `config.cbmAlerts`)
@@ -186,6 +189,17 @@ The app therefore expresses channel by **pruning those arrays** before sending
 forwarding them would add channels nobody chose. The choice is stored per
 recipient on the ENTRY (`cbmAlerts.devices[devID][sensor].channels`), not per
 slot, so the base trigger and every `escalationMatrix` entry always agree.
+
+### Escalation entries carry their own ENMS category
+
+Every `escalationMatrix[]` entry sends `eventTags: [<sensor-severity id>, <"1st|2nd|3rd Escalation" id>]`
+so a fired escalation is identifiable in the event log (level 4+ carries the sensor tag only).
+The escalation categories are auto-created at sync like the sensor ones (`ensureEventCategories`,
+colour `#2563EB`), only for the levels present in configured policies. Their ids are folded into
+the per-level tuple of `slotHash`, so adding them re-synced only policies with escalations (no
+builder version bump). The Analysis page classifies events through `buildEventTagIndex` in
+`services/eventLog.ts`; escalation events written before this change have no escalation tag and
+are recognised from the "Esc{n}" message prefix instead.
 
 ### Severity scope (warning vs critical) — expressed by recipient membership
 
