@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { getUiSettingsSnapshot } from '../../services/uiSettings'
 import { ArrowDown, ArrowUp, ArrowUpDown, Clock3, Download, Ellipsis } from 'lucide-react'
 import { Button } from '@faclon-labs/design-sdk/Button'
 import { Checkbox } from '@faclon-labs/design-sdk/Checkbox'
@@ -238,7 +239,9 @@ export function AlertsTable({
               <thead>
                 <tr>
                   {ackConfigured && <th scope="col" className="alerts-col-select" />}
-                  {COLUMNS.map((column) => (
+                  {COLUMNS.filter(
+                    (c) => c.key !== 'assetType' || getUiSettingsSnapshot().assetTypeEnabled,
+                  ).map((column) => (
                     <th
                       key={column.key}
                       scope="col"
@@ -312,7 +315,9 @@ export function AlertsTable({
                       </button>
                     </td>
                     <td className="col-left">{row.device.area}</td>
-                    <td className="col-left">{row.device.assetType}</td>
+                    {getUiSettingsSnapshot().assetTypeEnabled && (
+                      <td className="col-left">{row.device.assetType}</td>
+                    )}
                     <td className="col-left">{row.sensor ? CBM_CONFIG.sensors[row.sensor].label : '—'}</td>
                     <td>
                       <span className={`sev-pill is-${row.severity ?? 'other'}`}>

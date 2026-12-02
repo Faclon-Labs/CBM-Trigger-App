@@ -14,13 +14,14 @@ import type {
 } from '../../hooks/useInventoryFilters'
 
 /** Table shape: one row per device, or one row per device cluster. */
-export type InventoryViewMode = 'devices' | 'grouped'
+export type InventoryViewMode = 'devices' | 'clusters'
 
 interface FilterToolbarProps {
   filters: InventoryFilters
   setFilters: React.Dispatch<React.SetStateAction<InventoryFilters>>
   clearFilters: () => void
   areaOptions: string[]
+  /** [] = the Asset Type dimension is disabled in Settings. */
   assetTypeOptions: string[]
   /** Device ↔ Cluster switch lives here (right end of the filter row). */
   viewMode: InventoryViewMode
@@ -98,7 +99,7 @@ export function FilterToolbar({
   for (const area of filters.areas) {
     chips.push({ key: `area:${area}`, label: `Area: ${area}`, onDismiss: () => toggleArea(area) })
   }
-  if (filters.assetType) {
+  if (filters.assetType && assetTypeOptions.length > 0) {
     chips.push({
       key: 'assetType',
       label: `Asset: ${filters.assetType}`,
@@ -187,6 +188,7 @@ export function FilterToolbar({
           </SelectInput>
         </div>
 
+        {assetTypeOptions.length > 0 && (
         <div className="filter-field">
           <SelectInput
             label="Asset Type"
@@ -211,6 +213,7 @@ export function FilterToolbar({
             ))}
           </SelectInput>
         </div>
+        )}
 
         <div className="filter-field">
           <SelectInput
@@ -297,8 +300,8 @@ export function FilterToolbar({
             <SwitchButtonBase
               type="Text"
               label="Cluster"
-              isActive={viewMode === 'grouped'}
-              onClick={() => onViewModeChange('grouped')}
+              isActive={viewMode === 'clusters'}
+              onClick={() => onViewModeChange('clusters')}
             />
           </SwitchButtonGroup>
         </div>

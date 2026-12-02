@@ -8,6 +8,7 @@ import { channelFor, type AlertChannel, type SensorAlertEntry } from '../../serv
 import { contactByKey, contactNameByKey, type Contact } from '../../services/contacts'
 import { Mail, MessageSquare } from 'lucide-react'
 import { UNKNOWN_BUCKET } from '../../hooks/useInventoryFilters'
+import { getUiSettingsSnapshot } from '../../services/uiSettings'
 import { hasEscalation, isConfiguredBase, isConfiguredLevel, rowIssues } from './validation'
 import { AlertTypeBadge, SlotDuration } from './SlotDuration'
 
@@ -49,7 +50,11 @@ export function DeviceDrawer({ row, sensor, contacts, getEntry, onCopy, onClose 
         <>
           <DrawerHeader
             title={row.devName}
-            subtitle={`Area: ${row.areas.length > 0 ? row.areas.join(', ') : UNKNOWN_BUCKET} · Asset: ${row.assetType ?? UNKNOWN_BUCKET}`}
+            subtitle={`Area: ${row.areas.length > 0 ? row.areas.join(', ') : UNKNOWN_BUCKET}${
+              getUiSettingsSnapshot().assetTypeEnabled
+                ? ` · Asset: ${row.assetType ?? UNKNOWN_BUCKET}`
+                : ''
+            }`}
           />
           <DrawerBody>
             <div className="drawer-content">

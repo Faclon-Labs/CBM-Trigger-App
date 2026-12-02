@@ -17,6 +17,15 @@
         "value": "inter",
         "createdAt": "2026-10-17T12:29:42.192Z",
         "reason": "Faclon design system (claude.ai design system server rules): only TASA Orbiter and Inter may be used; Inter is the app's mandated UI face"
+      },
+      {
+        "rule": "layout-transition",
+        "value": "*",
+        "files": [
+          "frontend/src/features/inventory/inventory-table.css"
+        ],
+        "createdAt": "2026-12-01T11:32:36.686Z",
+        "reason": "pre-existing shipped micro-reveal (esc-empty-arrow max-width 0 to 16px) from commit b143cec and earlier; untouched by this change"
       }
     ]
   }

@@ -8,6 +8,8 @@ interface DeviceCellProps {
   issues: RowIssue[]
   /** Clicking the device NAME (only) opens the detail drawer. */
   onOpen: () => void
+  /** Owning cluster's name when this sensor is cluster-managed. */
+  clusterName?: string | null
 }
 
 const TRUNCATE_AT = 28
@@ -16,7 +18,7 @@ const TRUNCATE_AT = 28
  * The row anchor: device name (click → details drawer) with a subtle
  * validation indicator when the policy has problems.
  */
-export function DeviceCell({ row, issues, onOpen }: DeviceCellProps) {
+export function DeviceCell({ row, issues, onOpen, clusterName }: DeviceCellProps) {
   const name = (
     <button type="button" className="device-name" onClick={onOpen}>
       {row.devName}
@@ -32,6 +34,16 @@ export function DeviceCell({ row, issues, onOpen }: DeviceCellProps) {
             </Tooltip>
           ) : (
             name
+          )}
+          {clusterName && (
+            <Tooltip
+              bodyText={`${clusterName} — alerts come from the cluster, not this device`}
+              placement="Bottom"
+            >
+              <span className="device-cluster-badge" data-testid="cluster-badge">
+                in cluster
+              </span>
+            </Tooltip>
           )}
         </div>
         {issues.length > 0 && (

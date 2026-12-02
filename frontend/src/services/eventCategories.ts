@@ -8,7 +8,7 @@ import {
   type CbmLevel,
   type CbmSensorKey,
 } from '../config/cbm'
-import { isConfiguredBase, isConfiguredLevel, type CbmAlertConfig } from './alertConfig'
+import { isConfiguredBase, isConfiguredLevel, type CbmAlertConfig, type SensorAlertEntry } from './alertConfig'
 
 /**
  * ENMS event categories, used as trigger eventTags. Category ids differ per
@@ -143,20 +143,26 @@ export async function ensureEventCategories(
   config: CbmAlertConfig,
   categories: Map<string, string>,
   warnings: string[],
+  /** Cluster policies (sensor + entry) — same category needs as devices. */
+  extraPolicies: { sensor: CbmSensorKey; entry: SensorAlertEntry }[] = [],
 ): Promise<Map<string, string>> {
   const missing = new Map<string, string>()
   let deepestLevel = 0
+  const policies: { sensor: CbmSensorKey; entry: SensorAlertEntry }[] = [...extraPolicies]
   for (const sensors of Object.values(config.devices)) {
     for (const [sensor, entry] of Object.entries(sensors)) {
-      if (!entry || !isConfiguredBase(entry.base)) continue
-      for (const severity of CBM_LEVELS) {
-        const names = eventCategoryNames(sensor as CbmSensorKey, severity)
-        if (resolveCategoryId(categories, names) == null) {
-          missing.set(names[0], SEVERITY_COLORS[severity])
-        }
-      }
-      deepestLevel = Math.max(deepestLevel, entry.escalations.filter(isConfiguredLevel).length)
+      if (entry) policies.push({ sensor: sensor as CbmSensorKey, entry })
     }
+  }
+  for (const { sensor, entry } of policies) {
+    if (!isConfiguredBase(entry.base)) continue
+    for (const severity of CBM_LEVELS) {
+      const names = eventCategoryNames(sensor, severity)
+      if (resolveCategoryId(categories, names) == null) {
+        missing.set(names[0], SEVERITY_COLORS[severity])
+      }
+    }
+    deepestLevel = Math.max(deepestLevel, entry.escalations.filter(isConfiguredLevel).length)
   }
   for (let level = 1; level <= Math.min(deepestLevel, ESCALATION_CATEGORY_NAMES.length); level++) {
     const name = escalationCategoryName(level)

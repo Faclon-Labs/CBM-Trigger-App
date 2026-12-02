@@ -279,6 +279,83 @@ function ChannelPicker({
 }
 
 /**
+ * Mail / SMS picker for a whole GROUP row: one click sets the channel on
+ * every selected member at once (same buttons as the per-contact picker).
+ * A button is ON only when every member who HAS that address is on it;
+ * turning the last channel off re-routes each member to its other address
+ * instead of stranding anyone (a mail-only member simply stays on mail).
+ * Members whose channel is owned by an earlier slot are left untouched.
+ */
+function GroupChannelPicker({
+  group,
+  channels,
+  lockedKeys,
+  onChange,
+}: {
+  group: ContactGroup
+  channels?: Record<string, AlertChannel>
+  lockedKeys?: ReadonlySet<string>
+  onChange: (key: string, next: AlertChannel) => void
+}) {
+  const channelOf = (member: Contact) =>
+    channelFor(recipientKey(member), channels, reachOf(member))
+  const withEmail = group.members.filter((m) => m.email != null)
+  const withMobile = group.members.filter((m) => m.mobile != null)
+  const mailOn = withEmail.length > 0 && withEmail.every((m) => channelOf(m) !== 'sms')
+  const smsOn = withMobile.length > 0 && withMobile.every((m) => channelOf(m) !== 'email')
+  const allLocked = group.members.every((m) => lockedKeys?.has(recipientKey(m)) ?? false)
+
+  const setAll = (which: 'email' | 'sms', on: boolean) => {
+    for (const member of group.members) {
+      const key = recipientKey(member)
+      if (lockedKeys?.has(key)) continue
+      const current = channelOf(member)
+      let next: AlertChannel = current
+      if (which === 'email') {
+        if (on) next = member.email == null ? current : current === 'sms' ? 'both' : 'email'
+        else next = member.mobile == null ? current : 'sms'
+      } else {
+        if (on) next = member.mobile == null ? current : current === 'email' ? 'both' : 'sms'
+        else next = member.email == null ? current : 'email'
+      }
+      if (next !== current) onChange(key, next)
+    }
+  }
+
+  const button = (which: 'email' | 'sms', on: boolean, label: string, icon: ReactNode) => (
+    <button
+      type="button"
+      data-channel={which}
+      className={`channel-btn${on ? ' is-on' : ''}`}
+      aria-pressed={on}
+      aria-disabled={allLocked || undefined}
+      aria-label={`${label} alerts for group ${group.title}`}
+      title={
+        allLocked
+          ? 'Channels are set where these recipients were first added'
+          : `${label} alerts for every member`
+      }
+      onClick={(e) => {
+        e.stopPropagation()
+        if (!allLocked) setAll(which, !on)
+      }}
+    >
+      {icon}
+    </button>
+  )
+  return (
+    <span
+      className={`channel-picker${allLocked ? ' is-locked' : ''}`}
+      data-channel="group"
+      data-testid="group-channel-picker"
+    >
+      {withEmail.length > 0 && button('email', mailOn, 'Email', <Mail size={13} />)}
+      {withMobile.length > 0 && button('sms', smsOn, 'SMS', <MessageSquare size={13} />)}
+    </span>
+  )
+}
+
+/**
  * The notification form body (base and escalation levels alike): breach
  * duration + recipients. The engine occurrence value is derived from the
  * duration at the configured poll rate) and shown as a read-only hint.
@@ -509,7 +586,7 @@ export function EscalationEditor({ draft, contacts, lockedKeys }: EscalationEdit
                     key={group.id}
                     className={`recipient-row${groupChecked(group) ? ' is-selected' : ''}`}
                     onClick={(e) => {
-                      if ((e.target as HTMLElement).closest('input, label')) return
+                      if ((e.target as HTMLElement).closest('input, label, [data-channel]')) return
                       toggleGroup(group)
                     }}
                   >
@@ -532,6 +609,14 @@ export function EscalationEditor({ draft, contacts, lockedKeys }: EscalationEdit
                         {group.members.length > 3 ? '…' : ''}
                       </span>
                     </span>
+                    {groupChecked(group) && (
+                      <GroupChannelPicker
+                        group={group}
+                        channels={draft.channels}
+                        lockedKeys={lockedKeys}
+                        onChange={(key, next) => draft.setChannel(key, next)}
+                      />
+                    )}
                   </div>
                 ))}
                 {visibleGroups.length === 0 && (

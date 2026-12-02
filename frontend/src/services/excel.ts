@@ -1,4 +1,5 @@
 import { CBM_CONFIG, type CbmSensorKey } from '../config/cbm'
+import { getUiSettingsSnapshot } from './uiSettings'
 import type { DeviceInventoryRow } from './cbmParser'
 import type { Contact } from './contacts'
 import {
@@ -906,7 +907,10 @@ export async function exportAlerts(rows: AlertExportRow[], filename: string): Pr
     { header: 'Device', key: 'device', width: 30 },
     { header: 'Device ID', key: 'devID', width: 16 },
     { header: 'Area', key: 'area', width: 18 },
-    { header: 'Asset Type', key: 'assetType', width: 14 },
+    // Settings: the column follows the Asset Type dimension toggle.
+    ...(getUiSettingsSnapshot().assetTypeEnabled
+      ? [{ header: 'Asset Type', key: 'assetType', width: 14 }]
+      : []),
     { header: 'Sensor', key: 'sensor', width: 14 },
     { header: 'Severity', key: 'severity', width: 10 },
     { header: 'Level', key: 'level', width: 10 },

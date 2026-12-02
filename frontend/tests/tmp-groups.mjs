@@ -1,6 +1,8 @@
 /**
  * Contact groups (tabbed recipient picker + payload resolution) and the
- * Grouped device view (cluster rows, Mixed markers, apply-to-all).
+ * Cluster view basics (auto-formed group rows, members drawer, policy
+ * writes landing in the CLUSTER config — never in member device entries).
+ * Deep cluster sync behaviour lives in tmp-clusters.mjs.
  */
 import { chromium } from 'playwright'
 import { stubPlatform, trackErrors } from './stub-routes.mjs'
@@ -71,13 +73,13 @@ const browser = await chromium.launch()
   await page.close()
 }
 
-// ─── Phase B: grouped device view ────────────────────────────────────────
+// ─── Phase B: cluster view basics ────────────────────────────────────────
 {
   const page = await browser.newPage({ viewport: { width: 1500, height: 800 } })
   const errors = trackErrors(page)
   const writes = []
   const saves = []
-  await stubPlatform(page, {
+  const counters = await stubPlatform(page, {
     // One device carries an override so it forms its OWN group.
     alertConfig: {
       version: 1,
@@ -115,223 +117,200 @@ const browser = await chromium.launch()
       segments.Device?.bg === 'rgba(0, 0, 0, 0)',
     segments,
   )
-  const table = page.getByTestId('grouped-table')
+  const table = page.getByTestId('cluster-table')
   await table.waitFor()
   const text = await table.textContent()
   check(
-    'groups named {Area} {Type} {Sensor} {w}/{c}',
+    'clusters named {Area} {Type} {Sensor} {w}/{c}',
     text?.includes('Boiler Electrical Velocity 4.5/11.2') === true &&
       text?.includes('Boiler Mechanical Velocity 7.1/11.2') === true &&
       text?.includes('Boiler Mechanical Velocity 4.5/11.2') === true,
     text,
   )
-  check('no Area/Asset Type columns in grouped view', !(await table.textContent())?.includes('Asset Type'))
 
-  const electricalGroup = table.locator('tbody tr', { hasText: 'Boiler Electrical Velocity 4.5/11.2' })
-  check('member counts shown', (await electricalGroup.textContent())?.includes('2 devices') === true, await electricalGroup.textContent())
+  const electrical = table.locator('tbody tr', { hasText: 'Boiler Electrical Velocity 4.5/11.2' })
+  check(
+    'member counts shown',
+    (await electrical.textContent())?.includes('2 devices') === true,
+    await electrical.textContent(),
+  )
 
-  // Configure the electrical group's base → applies to BOTH member devices.
-  await electricalGroup.locator('.col-base .esc-card').click()
+  // Clicking the cluster NAME opens the members drawer.
+  await electrical.locator('.device-name').click()
+  const members = page.getByTestId('cluster-members')
+  await members.waitFor()
+  const memberText = await members.textContent()
+  check(
+    'members drawer lists the member devices with ids and channels',
+    memberText?.includes('Drive Motor A1811') === true &&
+      memberText?.includes('FLVM_A1813') === true &&
+      memberText?.includes('D35') === true,
+    memberText,
+  )
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+
+  // Configure the cluster's base → lands in the CLUSTERS doc, never in
+  // member device entries, and creates NO per-device triggers.
+  await electrical.locator('.col-base .esc-card').click()
   const popover = page.locator('.escalation-popover')
   await popover.waitFor()
-  check('popover addresses the group', (await popover.textContent())?.includes('2 devices') === true)
-  await popover.getByTestId('recipient-list').locator('.recipient-row', { hasText: 'Vijay Chintala' }).click()
+  check('popover addresses the cluster', (await popover.textContent())?.includes('2 devices') === true)
+  await popover
+    .getByTestId('recipient-list')
+    .locator('.recipient-row', { hasText: 'Vijay Chintala' })
+    .click()
   await popover.getByRole('button', { name: 'Save' }).click()
-  await page.waitForTimeout(1200)
-  const savedDevices = saves.at(-1)?.config?.cbmAlerts?.devices
-  const groupDevs = ['FLVM_A1811', 'FLVM_A1813'] // the two Electrical motors
+  await page.waitForTimeout(1400)
+  const entries = counters.lastClusters?.entries ?? {}
+  const entryKey = Object.keys(entries).find((k) => k.startsWith('Boiler|Electrical|velocity|4.5'))
   check(
-    'base applied to every group member',
-    groupDevs.every((id) => savedDevices?.[id]?.velocity?.base?.recipients?.includes('vijay@iosense.io')),
-    savedDevices && Object.keys(savedDevices),
+    'cluster base saved under the group key in the clusters doc',
+    entryKey != null &&
+      entries[entryKey]?.policy?.base?.recipients?.includes('vijay@iosense.io') === true,
+    Object.keys(entries),
   )
+  const deviceWrites = saves.filter((b) => b.configType === 'AISDK_CBM_ALERTS')
+  const touchedMembers = deviceWrites.some((b) => {
+    const devices = b.config?.cbmAlerts?.devices ?? {}
+    return devices.FLVM_A1811?.velocity?.base != null || devices.FLVM_A1813?.velocity?.base != null
+  })
+  check('member device entries untouched by the cluster edit', touchedMembers === false)
 
-  // Enable the whole group via its status switch → triggers for each member.
+  // Enable the cluster → ONE platform cluster + 2 alert definitions, and
+  // zero per-device notifexp creates.
   writes.length = 0
-  await electricalGroup.locator('.status-cell input').evaluate((el) => el.click())
-  await page.waitForTimeout(2600)
-  const posts = writes.filter((w) => w.method === 'POST')
+  await electrical.locator('.status-cell input').evaluate((el) => el.click())
+  await page.waitForTimeout(2800)
   check(
-    'group enable creates triggers for every member (2 devices × 2 severities)',
-    posts.length === 4 && new Set(posts.map((w) => w.body.devID)).size === 2,
-    posts.map((w) => w.body.devID),
+    'enable creates 1 platform cluster + 2 cluster alerts',
+    counters.clusterCreates === 1 && counters.clusterAlertCreates === 2,
+    { clusters: counters.clusterCreates, alerts: counters.clusterAlertCreates },
+  )
+  check(
+    'fan-out = members × channels per severity (2 × 1 × 2)',
+    counters.fanOutTotal === 4,
+    counters.fanOutTotal,
+  )
+  check(
+    'no per-device triggers created',
+    writes.filter((w) => w.method === 'POST').length === 0,
+    writes.map((w) => w.method),
   )
 
-  // Mixed marker: change ONE member's base → the group shows Mixed.
+  // Device tab: members are badged and their policy cells lock.
   await page.getByTestId('view-tabs').getByRole('button', { name: 'Device' }).click()
   await page.getByTestId('inventory-table').waitFor()
   const motorRow = page.locator('tbody tr', { hasText: 'Drive Motor A1811' })
-  await motorRow.locator('.col-base .esc-card').click()
-  await popover.waitFor()
-  await popover.locator('.buffer-row input').fill('10')
-  await popover.getByRole('button', { name: 'Save' }).click()
-  await page.waitForTimeout(400)
-  await page.getByTestId('view-tabs').getByRole('button', { name: 'Cluster' }).click()
-  await table.waitFor()
-  const mixedRow = table.locator('tbody tr', { hasText: 'Boiler Electrical Velocity 4.5/11.2' })
-  check('differing members show Mixed', (await mixedRow.textContent())?.includes('Mixed') === true, await mixedRow.textContent())
+  check('member row shows the cluster badge', await motorRow.getByTestId('cluster-badge').isVisible())
+  const baseDisabled = await motorRow.locator('.col-base .esc-card').isDisabled()
+  const switchDisabled = await motorRow.locator('.status-cell input').isDisabled()
+  check('member policy cells are locked', baseDisabled === true && switchDisabled === true, {
+    baseDisabled,
+    switchDisabled,
+  })
+  const fanRow = page.locator('tbody tr', { hasText: 'Cooling Fan A1810' })
+  check(
+    'non-member rows stay editable',
+    (await fanRow.locator('.col-base .esc-card').isDisabled()) === false,
+  )
 
   check('phase B console clean', errors.length === 0, errors)
   await page.close()
 }
 
-// ─── Phase C: removing a cluster's base clears its escalation levels ─────
-// (Per-device editing already did this; the group/bulk patch path did not.)
+// ─── Phase C: group-level channel picker (mail / SMS for all members) ───
 {
   const page = await browser.newPage({ viewport: { width: 1500, height: 800 } })
   const errors = trackErrors(page)
+  const writes = []
   const saves = []
-  const recipients = ['vijay@iosense.io']
-  const policy = {
-    enabled: true,
-    base: { occValue: 180, time: 30, timeFormat: 'minute', recipients },
-    escalations: [
-      { occValue: 360, time: 1, timeFormat: 'hour', recipients },
-      { occValue: 720, time: 2, timeFormat: 'hour', recipients },
-    ],
-  }
   await stubPlatform(page, {
-    // The two Electrical motors form one cluster with an identical policy.
-    alertConfig: {
-      version: 1,
-      devices: { FLVM_A1811: { velocity: policy }, FLVM_A1813: { velocity: policy } },
-    },
-    onSave: (body) => saves.push(body),
-  })
-  await page.goto(`${BASE_URL}/?token=one-time`)
-  await page.getByTestId('inventory-table').waitFor({ timeout: 10000 })
-  await page.waitForTimeout(900)
-
-  await page.getByTestId('view-tabs').getByRole('button', { name: 'Cluster' }).click()
-  const table = page.getByTestId('grouped-table')
-  await table.waitFor()
-  const cluster = table.locator('tbody tr', { hasText: 'Boiler Electrical Velocity 4.5/11.2' })
-  const before = await cluster.textContent()
-  check(
-    'cluster shows the base and both levels',
-    before?.includes('30min') === true && before?.includes('1hr') === true && before?.includes('2hr') === true,
-    before,
-  )
-
-  // Remove the cluster's base.
-  await cluster.locator('.col-base .esc-card').click()
-  const popover = page.locator('.escalation-popover')
-  await popover.waitFor()
-  await popover.getByRole('button', { name: 'Remove' }).click()
-  await page.waitForTimeout(1400)
-
-  const devices = saves.at(-1)?.config?.cbmAlerts?.devices
-  const members = ['FLVM_A1811', 'FLVM_A1813']
-  check(
-    'base removed on every cluster member',
-    members.every((id) => devices?.[id]?.velocity?.base == null),
-    devices,
-  )
-  check(
-    'escalation levels cleared with it on every member',
-    members.every((id) => (devices?.[id]?.velocity?.escalations ?? []).length === 0),
-    members.map((id) => devices?.[id]?.velocity?.escalations),
-  )
-  const after = await cluster.textContent()
-  check(
-    'cluster row falls back to + Configure everywhere',
-    !after?.includes('30min') && !after?.includes('1hr') && !after?.includes('2hr'),
-    after,
-  )
-  check('phase C console clean', errors.length === 0, errors)
-  await page.close()
-}
-
-// ─── Phase D: per-COLUMN consensus on a mixed cluster ────────────────────
-// Members differing on ONE column must not blank out the others, and a
-// write must overwrite every member (already-matching ones included).
-{
-  const page = await browser.newPage({ viewport: { width: 1500, height: 800 } })
-  const errors = trackErrors(page)
-  const saves = []
-  const recipients = ['vijay@iosense.io']
-  const base = { occValue: 180, time: 30, timeFormat: 'minute', recipients }
-  await stubPlatform(page, {
-    alertConfig: {
-      version: 1,
-      devices: {
-        // Same base on both, ONE enabled, and different level 1s.
-        FLVM_A1811: {
-          velocity: {
-            enabled: true,
-            base,
-            escalations: [{ occValue: 360, time: 1, timeFormat: 'hour', recipients }],
+    // One group mixing reaches: Vijay (email + mobile), Sandeep (SMS-only).
+    contactGroups: [
+      {
+        _id: 'g9',
+        title: 'Field Crew',
+        star: false,
+        contacts: [
+          {
+            _id: 'c2',
+            name: { first: 'Vijay', last: 'Chintala' },
+            emails: ['vijay@iosense.io'],
+            mobiles: [{ _id: 'm-1', number: '+919876500002', e164Number: '+919876500002' }],
           },
-        },
-        FLVM_A1813: {
-          velocity: {
-            enabled: false,
-            base,
-            escalations: [{ occValue: 720, time: 2, timeFormat: 'hour', recipients }],
+          {
+            _id: 'c4',
+            name: { first: 'Sandeep', last: 'Rao' },
+            emails: [],
+            mobiles: [{ _id: 'm-4', number: '+919876500004', e164Number: '+919876500004' }],
           },
-        },
+        ],
       },
-    },
+    ],
     onSave: (body) => saves.push(body),
+    onTriggerWrite: (w) => writes.push(w),
   })
   await page.goto(`${BASE_URL}/?token=one-time`)
   await page.getByTestId('inventory-table').waitFor({ timeout: 10000 })
-  await page.waitForTimeout(900)
-  await page.getByTestId('view-tabs').getByRole('button', { name: 'Cluster' }).click()
-  const table = page.getByTestId('grouped-table')
-  await table.waitFor()
-  const cluster = table.locator('tbody tr', { hasText: 'Boiler Electrical Velocity 4.5/11.2' })
+  await page.waitForTimeout(800)
 
-  const statusText = await cluster.locator('.status-text').textContent()
-  const baseText = await cluster.locator('.col-base .esc-card').textContent()
-  const levelText = await cluster.locator('.col-escalation .esc-card').first().textContent()
-  check('status column reads Mixed (one member disabled)', statusText?.includes('Mixed') === true, statusText)
-  check('base column still shows the shared value, not Mixed', baseText?.includes('30min') === true, baseText)
-  check('level 1 column reads Mixed (members differ)', levelText?.includes('Mixed') === true, levelText)
-
-  // Enabling a Mixed cluster turns every member on — the already-enabled
-  // one is simply left alone — and the row stops reading Mixed.
-  await cluster.locator('.status-cell input').evaluate((el) => el.click())
-  await page.waitForTimeout(1400)
-  const members = ['FLVM_A1811', 'FLVM_A1813']
-  const devicesAfterEnable = saves.at(-1)?.config?.cbmAlerts?.devices
-  check(
-    'enable applied to every member',
-    members.every((id) => devicesAfterEnable?.[id]?.velocity?.enabled === true),
-    devicesAfterEnable,
-  )
-  check(
-    'row now reads Enabled',
-    (await cluster.locator('.status-text').textContent())?.includes('Enabled') === true,
-    await cluster.locator('.status-text').textContent(),
-  )
-  check(
-    'the still-differing level stays Mixed',
-    (await cluster.locator('.col-escalation .esc-card').first().textContent())?.includes('Mixed') === true,
-  )
-
-  // Writing the Mixed level overwrites BOTH members and the cell shows it.
-  await cluster.locator('.col-escalation .esc-card').first().click()
+  const row = page.locator('tbody tr', { hasText: 'Cooling Fan A1810' })
+  await row.locator('.col-base .esc-card').click()
   const popover = page.locator('.escalation-popover')
   await popover.waitFor()
-  check('mixed level opens empty', (await popover.locator('.buffer-row input').inputValue()) === '')
-  await popover.locator('.buffer-row input').fill('90')
-  await popover.getByTestId('recipient-list').locator('.recipient-row', { hasText: 'Rahul Sharma' }).click()
+  await popover.getByTestId('picker-tabs').getByRole('tab', { name: 'Groups' }).click()
+  const groupList = popover.getByTestId('group-list')
+  await groupList.waitFor()
+  const groupRow = groupList.locator('.recipient-row', { hasText: 'Field Crew' })
+
+  check(
+    'no channel picker on an unselected group row',
+    (await groupRow.getByTestId('group-channel-picker').count()) === 0,
+  )
+  await groupRow.click()
+  const picker = groupRow.getByTestId('group-channel-picker')
+  await picker.waitFor()
+  const mailBtn = picker.locator('[data-channel="email"]')
+  const smsBtn = picker.locator('[data-channel="sms"]')
+  check(
+    'selected group row shows both channel buttons',
+    (await mailBtn.count()) === 1 && (await smsBtn.count()) === 1,
+  )
+  check(
+    'initial state: mail on (default), SMS off (Vijay is mail-only so far)',
+    (await mailBtn.getAttribute('aria-pressed')) === 'true' &&
+      (await smsBtn.getAttribute('aria-pressed')) === 'false',
+  )
+
+  // SMS on for the whole group → Vijay goes both, Sandeep stays SMS.
+  await smsBtn.click()
+  check('SMS lights up for the group', (await smsBtn.getAttribute('aria-pressed')) === 'true')
+  check('group stays selected after a channel click', (await groupRow.locator('input').evaluate((el) => el.checked)) === true)
+  // Mail off for the whole group → everyone is SMS-only now.
+  await mailBtn.click()
+  check('mail off for the group', (await mailBtn.getAttribute('aria-pressed')) === 'false')
+
   await popover.getByRole('button', { name: 'Save' }).click()
   await page.waitForTimeout(1400)
-
-  const devicesAfterLevel = saves.at(-1)?.config?.cbmAlerts?.devices
+  const entry = saves.at(-1)?.config?.cbmAlerts?.devices?.FLVM_A1810?.velocity
   check(
-    'level 1 overwritten on every member',
-    members.every((id) => {
-      const level = devicesAfterLevel?.[id]?.velocity?.escalations?.[0]
-      return level?.time === 90 && level?.timeFormat === 'minute'
-    }),
-    members.map((id) => devicesAfterLevel?.[id]?.velocity?.escalations?.[0]),
+    'saved channel map carries SMS for the mail-capable member',
+    entry?.channels?.['vijay@iosense.io'] === 'sms',
+    entry?.channels,
   )
-  const levelAfter = await cluster.locator('.col-escalation .esc-card').first().textContent()
-  check('cluster row shows the written value', levelAfter?.includes('90min') === true, levelAfter)
-  check('phase D console clean', errors.length === 0, errors)
+
+  // Enable → the trigger payload prunes emails for the SMS-routed members.
+  await row.locator('.status-cell input').evaluate((el) => el.click())
+  await page.waitForTimeout(2600)
+  const post = writes.find((w) => w.method === 'POST')
+  const vijay = post?.body.selectedContacts?.find((c) => c.name?.includes('Vijay'))
+  check(
+    'payload routes the group member by SMS only (emails pruned)',
+    vijay != null && vijay.emails.length === 0 && vijay.mobiles.length > 0,
+    vijay,
+  )
+  check('phase C console clean', errors.length === 0, errors)
   await page.close()
 }
 

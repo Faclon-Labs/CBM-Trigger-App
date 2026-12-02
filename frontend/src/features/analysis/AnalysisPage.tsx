@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   Bell,
   BellRing,
@@ -37,7 +37,7 @@ import {
   type ClassifiedEvent,
 } from '../../services/eventLog'
 import { exportAlerts } from '../../services/excel'
-import { getLatestConfigSnapshot } from '../../services/triggerSync'
+import { getClusterMonitoredSnapshot, getLatestConfigSnapshot } from '../../services/triggerSync'
 import { currentTimezone } from '../../services/triggers'
 import { CBM_CONFIG, type CbmSensorKey } from '../../config/cbm'
 import {
@@ -51,6 +51,7 @@ import {
 } from './analytics'
 import { readAnalysisSession, writeAnalysisSession, type AnalysisDateRange, type AnalysisPreset } from './analysisSession'
 import { AnalysisFiltersBar } from './AnalysisFilters'
+import { getUiSettingsSnapshot, subscribeUiSettings } from '../../services/uiSettings'
 import { filterChips } from './filterChips'
 import { ChartCard, type ChartExportFormat } from './AnalysisCard'
 import { HcChart, type PointAnchor } from './HcChart'
@@ -141,6 +142,7 @@ export function AnalysisPage({ onOpenDevice }: AnalysisPageProps) {
   // Refresh re-anchors it.
   const [now, setNow] = useState(initial.now)
   const [filters, setFilters] = useState<AnalysisFilters>(initial.filters)
+  const uiSettings = useSyncExternalStore(subscribeUiSettings, getUiSettingsSnapshot)
   const [openAlert, setOpenAlert] = useState<AlertRow | null>(null)
   const [pinned, setPinned] = useState<PinnedDetail | null>(null)
   useEffect(() => {
@@ -210,7 +212,7 @@ export function AnalysisPage({ onOpenDevice }: AnalysisPageProps) {
   const config = useMemo(() => getLatestConfigSnapshot(), [events, loadSeq]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const result = useMemo(
-    () => computeAnalysis(events, devices, config, window, filters, timezone),
+    () => computeAnalysis(events, devices, config, window, filters, timezone, getClusterMonitoredSnapshot(devices)),
     [events, devices, config, window, filters, timezone],
   )
   const deviceByID = useMemo(() => new Map(devices.map((row) => [row.devID, row])), [devices])
@@ -501,7 +503,7 @@ export function AnalysisPage({ onOpenDevice }: AnalysisPageProps) {
             filters={filters}
             setFilters={setFilters}
             areaOptions={areaOptions}
-            assetTypeOptions={assetTypeOptionsList}
+            assetTypeOptions={uiSettings.assetTypeEnabled ? assetTypeOptionsList : []}
             matched={result.total.value}
             windowTotal={result.windowTotal}
           />
@@ -672,6 +674,7 @@ export function AnalysisPage({ onOpenDevice }: AnalysisPageProps) {
                 />
               </ChartCard>
 
+              {uiSettings.assetTypeEnabled && (
               <ChartCard
                 icon={ChartColumn}
                 tone="green"
@@ -692,6 +695,7 @@ export function AnalysisPage({ onOpenDevice }: AnalysisPageProps) {
                   ariaLabel="Incidents per asset type"
                 />
               </ChartCard>
+              )}
 
               {/* Healthy / unmonitored are inventory facts and stay visible for a quiet window too. */}
               <AssetHealth result={result} onOpenDevice={onOpenDevice} onViewAlerts={viewDeviceAlerts} />

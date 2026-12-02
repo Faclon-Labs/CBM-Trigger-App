@@ -29,7 +29,7 @@
   align-items: center;
   gap: 6px;
   margin: 6px 0 0;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   color: var(--text-default-tertiary);
 }
 
@@ -73,7 +73,7 @@
 
 .analysis-footnote {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--fs-xs, 11px);
   color: var(--text-default-tertiary);
 }
 
@@ -85,7 +85,7 @@
 
 .filter-match {
   margin-left: auto;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   color: var(--text-default-tertiary);
   font-variant-numeric: tabular-nums;
 }
@@ -124,7 +124,7 @@
 
 .an-card-title {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--fs-md, 14px);
   font-weight: 600;
   line-height: 1.35;
   color: var(--text-default-primary);
@@ -135,7 +135,7 @@
   align-items: center;
   gap: 4px;
   margin-top: 1px;
-  font-size: 11px;
+  font-size: var(--fs-xs, 11px);
   color: var(--text-default-tertiary);
 }
 
@@ -178,7 +178,7 @@
   border: 0;
   background: none;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   font-weight: 600;
   color: var(--tone-accent);
   cursor: pointer;
@@ -196,7 +196,7 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   color: var(--text-default-secondary);
 }
 
@@ -239,7 +239,7 @@
   border-radius: 8px;
   background: none;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
   font-weight: 500;
   color: var(--text-default-primary);
   text-align: left;
@@ -281,7 +281,7 @@
   border: 0;
   background: none;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
   font-weight: 600;
   color: var(--text-default-primary);
   cursor: pointer;
@@ -416,7 +416,7 @@ html[data-nav='keyboard'] .analysis-page :is(.link-button, .icon-button, .sort-b
 
 .tile-empty {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
   color: var(--text-default-secondary);
 }
 
@@ -436,7 +436,7 @@ html[data-nav='keyboard'] .analysis-page :is(.link-button, .icon-button, .sort-b
   background: var(--surface-default);
   box-shadow: var(--shadow-2);
   font-family: 'Inter Variable', Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   color: var(--text-default-primary);
 }
 
@@ -483,7 +483,7 @@ html[data-nav='keyboard'] .analysis-page :is(.link-button, .icon-button, .sort-b
 
 .hc-tip-hint {
   margin-top: 6px;
-  font-size: 11px;
+  font-size: var(--fs-xs, 11px);
   color: var(--tone-accent);
 }
 
@@ -504,7 +504,7 @@ body.has-point-card .highcharts-tooltip-container {
   border: 1px solid var(--border-gray-subtle, #dee1e3);
   background: var(--surface-default);
   box-shadow: var(--shadow-2), 0 1px 3px rgba(15, 23, 42, 0.08);
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
   color: var(--text-default-primary);
   outline: none;
 }
@@ -551,14 +551,14 @@ body.has-point-card .highcharts-tooltip-container {
 
 .point-card-title {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--fs-md, 14px);
   font-weight: 700;
   line-height: 1.3;
 }
 
 .point-card-context {
   margin: 2px 0 0;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   color: var(--text-default-tertiary);
 }
 
@@ -599,7 +599,7 @@ body.has-point-card .highcharts-tooltip-container {
 
 .point-card-device-meta {
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: var(--fs-xs, 11px);
   color: var(--text-default-tertiary);
 }
 
@@ -619,7 +619,7 @@ body.has-point-card .highcharts-tooltip-container {
   border-radius: 8px;
   background: none;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   color: var(--text-default-secondary);
   text-align: left;
   cursor: pointer;
@@ -675,7 +675,7 @@ body.has-point-card .highcharts-tooltip-container {
   flex-shrink: 0;
   padding: 2px 9px;
   border-radius: var(--r-chip);
-  font-size: 11px;
+  font-size: var(--fs-xs, 11px);
   font-weight: 600;
   line-height: 16px;
 }
@@ -709,7 +709,7 @@ body.has-point-card .highcharts-tooltip-container {
   flex-shrink: 0;
   padding: 1px 7px;
   border-radius: var(--r-chip);
-  font-size: 10px;
+  font-size: var(--fs-2xs, 10px);
   font-weight: 700;
   letter-spacing: 0.02em;
   color: var(--tone-violet);
@@ -727,7 +727,7 @@ body.has-point-card .highcharts-tooltip-container {
   align-items: center;
   padding: 2px 8px;
   border-radius: var(--r-chip);
-  font-size: 11px;
+  font-size: var(--fs-xs, 11px);
   font-weight: 600;
   line-height: 16px;
   white-space: nowrap;
@@ -747,7 +747,7 @@ body.has-point-card .highcharts-tooltip-container {
   padding: 2px 8px;
   border-radius: var(--r-chip);
   border: 1px solid var(--border-gray-subtle, #dee1e3);
-  font-size: 11px;
+  font-size: var(--fs-xs, 11px);
   font-weight: 500;
   white-space: nowrap;
   color: var(--text-default-secondary);
@@ -777,7 +777,7 @@ body.has-point-card .highcharts-tooltip-container {
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
 }
 
 .an-table th,
@@ -799,7 +799,7 @@ body.has-point-card .highcharts-tooltip-container {
   height: 40px;
   padding-top: 0;
   padding-bottom: 0;
-  font-size: 11px;
+  font-size: var(--fs-xs, 11px);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -885,7 +885,7 @@ body.has-point-card .highcharts-tooltip-container {
 .attention-device-meta {
   display: block;
   margin-top: 1px;
-  font-size: 11px;
+  font-size: var(--fs-xs, 11px);
   color: var(--text-default-tertiary);
   white-space: nowrap;
 }
@@ -898,7 +898,7 @@ body.has-point-card .highcharts-tooltip-container {
 }
 
 .attention-score {
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--text-default-tertiary);
@@ -907,7 +907,7 @@ body.has-point-card .highcharts-tooltip-container {
 .attention-action {
   min-width: 260px;
   max-width: 380px;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   line-height: 1.45;
   color: var(--text-default-secondary);
 }
@@ -942,7 +942,7 @@ body.has-point-card .highcharts-tooltip-container {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
   color: var(--tone-positive);
 }
 
@@ -954,7 +954,7 @@ body.has-point-card .highcharts-tooltip-container {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -972,7 +972,7 @@ body.has-point-card .highcharts-tooltip-container {
   list-style: none;
   border-radius: var(--r-chip);
   background: var(--tint-neutral);
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   color: var(--text-default-secondary);
 }
 
@@ -1019,7 +1019,7 @@ body.has-point-card .highcharts-tooltip-container {
   border-radius: 8px;
   background: none;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   color: var(--text-default-primary);
   cursor: pointer;
   text-align: left;
@@ -1091,14 +1091,14 @@ body.has-point-card .highcharts-tooltip-container {
 }
 
 .health-count-unit {
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   font-weight: 500;
   color: var(--text-default-secondary);
 }
 
 .health-sub {
   margin: -8px 0 0;
-  font-size: 11px;
+  font-size: var(--fs-xs, 11px);
   color: var(--text-default-tertiary);
 }
 
@@ -1185,7 +1185,7 @@ body.has-point-card .highcharts-tooltip-container {
   gap: 8px;
   padding: 8px 0 4px;
   text-align: center;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   color: var(--text-default-secondary);
 }
 
@@ -1277,7 +1277,7 @@ body.has-point-card .highcharts-tooltip-container {
   gap: 6px;
   padding: 2px 9px;
   border-radius: var(--r-chip);
-  font-size: 11px;
+  font-size: var(--fs-xs, 11px);
   font-weight: 600;
   line-height: 16px;
   color: var(--tone-notice);
@@ -1304,7 +1304,7 @@ body.has-point-card .highcharts-tooltip-container {
   padding: 10px 12px;
   border-radius: 10px;
   background: var(--surface-raised);
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1320,7 +1320,7 @@ body.has-point-card .highcharts-tooltip-container {
   display: grid;
   grid-template-columns: 120px minmax(0, 1fr);
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
 }
 
 .alert-detail-key {
@@ -1335,7 +1335,7 @@ body.has-point-card .highcharts-tooltip-container {
 }
 
 .alert-detail-code {
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   color: var(--text-default-secondary);
 }
 
@@ -1346,7 +1346,7 @@ body.has-point-card .highcharts-tooltip-container {
 .alert-detail-hint {
   display: block;
   margin-top: 2px;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   color: var(--text-default-tertiary);
 }
 
@@ -1365,7 +1365,7 @@ body.has-point-card .highcharts-tooltip-container {
   align-items: center;
   gap: 8px;
   padding: 6px 0;
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
 }
 
 /* Connector between consecutive steps. */

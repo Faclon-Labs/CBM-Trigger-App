@@ -20,6 +20,22 @@ export function createEngine() {
     /** id → full stored doc (the GET echo / full-doc PUT contract). */
     liveDocs: new Map(),
     nextTriggerId: 0,
+    /** Platform clusters (load-entities-gen): id → {_id, name, unit, tags, devConfigs}. */
+    clusters: new Map(),
+    /** Cluster alerts (loadentitynotifexp): id → full doc (state included). */
+    clusterAlerts: new Map(),
+    /** alert id → hidden fan-out doc count (devConfigs at write time). */
+    fanOut: new Map(),
+    /** alert id → remaining merged-list reads that must NOT show it. */
+    alertListLag: new Map(),
+    /** Seedable ORPHANED fan-out documents: invisible on the merged list
+     *  and the platform page, but holding their parent's unique TITLE —
+     *  the "trigger does not exist yet already exists" state (2026-12-02).
+     *  Listed only by GET /account/getTriggers; removable by notifexp
+     *  DELETE. */
+    orphanFanOuts: new Map(),
+    nextClusterId: 0,
+    nextClusterAlertId: 0,
   }
 }
 
@@ -78,6 +94,9 @@ export function makeEvent({ id, devID, sensor = 'velocity', severity = 'warning'
 }
 
 const device = (devID, devName, properties = DEVICE_PROPERTIES) => ({
+  // UserDevice Mongo ObjectId — findUserDevices rows carry it; clusters
+  // reference devices by it (services/clusters.ts desiredDevConfigs).
+  _id: `oid-${devID}`,
   devID,
   devName,
   devTypeID: 'CBM',
@@ -298,6 +317,10 @@ export async function stubPlatform(
     alertsConfig = null,
     /** Seed the CBM limits doc (devID → sensor → {warning, critical}). */
     limitsConfig = null,
+    /** Seed the CBM clusters doc ({entries, refs} — AISDK_CBM_CLUSTERS). */
+    clustersConfig = null,
+    /** Seed the CBM app-settings doc (AISDK_CBM_SETTINGS). */
+    settingsConfig = null,
     /** GET /account/notifexp (bare) lists live docs; false = "no endpoint". */
     listTriggers = true,
     /** Make the AISDK main-doc save fail: { times: n | 'always', status? }. */
@@ -311,6 +334,24 @@ export async function stubPlatform(
     /** DELETE /notifexp/{id} responds 500 while GET /notifexp/{id} 404s —
      *  simulates the platform 500ing on already-deleted triggers. */
     notifexpDelete500 = false,
+    /** Cluster quota failures: { onCreate?: true, onUpdate?: true }. */
+    clusterQuotaFail = null,
+    /** Delay every load-entities-gen / loadentitynotifexp response (ms) —
+     *  lets tests observe the shared progress bar mid-run. */
+    clusterDelayMs = 0,
+    /** Shape of the loadentitynotifexp CREATE echo: 'full' (doc in data),
+     *  'nested' (doc under data.data), 'noid' (success with an empty data
+     *  — the doc is still stored, as seen live 2026-12-01), 'oid'
+     *  (_id serialized as {$oid}). */
+    clusterAlertCreateEcho = 'full',
+    /** Hide each new cluster alert from the next N merged-list reads —
+     *  models read-after-write lag (live 2026-12-02). */
+    clusterAlertListLagReads = 0,
+    /** Hide orphan fan-outs from getTriggers too — models debris created
+     *  by ANOTHER user (getTriggers is createdBy-scoped) or held in a
+     *  collection no listing exposes (live JSW 2026-12-02). */
+    getTriggersOmitsOrphans = false,
+    onClusterWrite = null,
     contactGroups = null,
     /** Override the ASSET metadata properties (area filter sources). */
     assetProperties = null,
@@ -347,10 +388,32 @@ export async function stubPlatform(
     lastLimits: limitsConfig,
     /** Latest content of the app's own alerts doc (null until first save). */
     lastAlerts: alertsConfig,
+    /** Writes of the AISDK_CBM_CLUSTERS doc (latest content in lastClusters). */
+    clusterSaves: 0,
+    lastClusters: clustersConfig,
+    /** Writes of the AISDK_CBM_SETTINGS doc (latest content in lastSettings). */
+    settingsSaves: 0,
+    lastSettings: settingsConfig,
     /** Writes to the legacy shared AISDK doc — must stay 0. */
     legacyWrites: 0,
     /** Bare-list requests (never counted as engine writes). */
     lists: 0,
+    /** Platform cluster writes (load-entities-gen). */
+    clusterCreates: 0,
+    clusterPuts: 0,
+    clusterDeletes: 0,
+    /** Cluster alert writes (loadentitynotifexp). */
+    clusterAlertCreates: 0,
+    clusterAlertPuts: 0,
+    clusterAlertToggles: 0,
+    clusterAlertDeletes: 0,
+    /** Total hidden fan-out docs the engine currently holds. */
+    get fanOutTotal() {
+      return [...engine.fanOut.values()].reduce((a, b) => a + b, 0)
+    },
+    setClusterQuotaFail: (next) => {
+      clusterQuotaFail = next
+    },
     /** Event-log page requests and the last range body sent. */
     eventLogCalls: 0,
     lastEventLogBody: null,
@@ -416,6 +479,14 @@ export async function stubPlatform(
       ? counters.lastLimits
         ? { _id: 'lim1', configType: 'AISDK_CBM_LIMITS', config: { cbmLimits: counters.lastLimits } }
         : null
+      : url.includes('AISDK_CBM_CLUSTERS')
+        ? counters.lastClusters
+          ? { _id: 'clu1', configType: 'AISDK_CBM_CLUSTERS', config: { cbmClusters: counters.lastClusters } }
+          : null
+      : url.includes('AISDK_CBM_SETTINGS')
+        ? counters.lastSettings
+          ? { _id: 'set1', configType: 'AISDK_CBM_SETTINGS', config: { cbmSettings: counters.lastSettings } }
+          : null
       : url.includes('AISDK_CBM_ALERTS')
         ? counters.lastAlerts
           ? { _id: 'alerts1', configType: 'AISDK_CBM_ALERTS', config: { cbmAlerts: counters.lastAlerts } }
@@ -434,6 +505,8 @@ export async function stubPlatform(
     const body = r.request().postDataJSON()
     if (
       body?.configType !== 'AISDK_CBM_LIMITS' &&
+      body?.configType !== 'AISDK_CBM_CLUSTERS' &&
+      body?.configType !== 'AISDK_CBM_SETTINGS' &&
       userConfigFail &&
       (userConfigFail.times === 'always' || userConfigFail.times > 0)
     ) {
@@ -455,12 +528,36 @@ export async function stubPlatform(
     if (body?.config?.cbmLimits != null) {
       body.config.cbmLimits = unpackBlob(body.config.cbmLimits)
     }
+    if (body?.config?.cbmClusters != null) {
+      body.config.cbmClusters = unpackBlob(body.config.cbmClusters)
+    }
+    if (body?.config?.cbmSettings != null) {
+      body.config.cbmSettings = unpackBlob(body.config.cbmSettings)
+    }
     if (body?.configType === 'AISDK_CBM_LIMITS') {
       counters.limitSaves++
       counters.lastLimits = body.config?.cbmLimits ?? {}
       r.fulfill({
         contentType: 'application/json',
         body: JSON.stringify({ success: true, data: { _id: 'lim1' } }),
+      })
+      return
+    }
+    if (body?.configType === 'AISDK_CBM_SETTINGS') {
+      counters.settingsSaves++
+      counters.lastSettings = body.config?.cbmSettings ?? null
+      r.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: { _id: 'set1' } }),
+      })
+      return
+    }
+    if (body?.configType === 'AISDK_CBM_CLUSTERS') {
+      counters.clusterSaves++
+      counters.lastClusters = body.config?.cbmClusters ?? null
+      r.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: { _id: 'clu1' } }),
       })
       return
     }
@@ -495,7 +592,20 @@ export async function stubPlatform(
           listTriggers
             ? {
                 success: true,
-                data: [...liveDocs.values()].map((d) => ({ ...d, state: liveStates.get(d._id) ?? 'on' })),
+                // Like live: device NotifExp docs AND cluster
+                // LoadEntityNotifExp docs (loadEntityID set) in one array;
+                // the hidden per-pair fan-out docs never appear.
+                data: [
+                  ...[...liveDocs.values()].map((d) => ({ ...d, state: liveStates.get(d._id) ?? 'on' })),
+                  ...[...engine.clusterAlerts.values()].filter((a) => {
+                    const lag = engine.alertListLag.get(a._id) ?? 0
+                    if (lag > 0) {
+                      engine.alertListLag.set(a._id, lag - 1)
+                      return false
+                    }
+                    return true
+                  }),
+                ],
               }
             : { success: false },
         ),
@@ -515,6 +625,7 @@ export async function stubPlatform(
     }
     if (method === 'DELETE') {
       const id = r.request().url().split('/').pop()
+      engine.orphanFanOuts.delete(id)
       liveStates.delete(id)
       liveDocs.delete(id)
       if (notifexpDelete500) {
@@ -590,6 +701,231 @@ export async function stubPlatform(
     onTriggerWrite?.({ method, id, body })
     finish({ success: true, data: liveDocs.get(id) })
   })
+  // ── Platform clusters (load-entities-gen) ────────────────────────────
+  const clusterJson = (payload) => ({ contentType: 'application/json', body: JSON.stringify(payload) })
+  const clusterDelay = () =>
+    clusterDelayMs > 0 ? new Promise((resolve) => setTimeout(resolve, clusterDelayMs)) : null
+  const populateCluster = (cluster) => ({
+    ...cluster,
+    devConfigs: (cluster.devConfigs ?? []).map((c) => ({
+      ...c,
+      // The list/read endpoints populate `device` with UserDevice fields.
+      device: { _id: c.device, devID: String(c.device).replace(/^oid-/, '') },
+    })),
+  })
+  await page.route('**/iosense-api/account/load-entities-gen**', async (r) => {
+    await clusterDelay()
+    const method = r.request().method()
+    const url = new URL(r.request().url())
+    const tail = url.pathname.split('/load-entities-gen')[1] ?? ''
+    const segments = tail.split('/').filter(Boolean)
+    if (method === 'PUT' && segments.length === 2) {
+      // Paginated list/search: body {search:{tags|name|all}, ...}.
+      const body = r.request().postDataJSON() ?? {}
+      const terms = (list) => (Array.isArray(list) ? list.map((t) => String(t).toLowerCase()) : null)
+      const tagTerms = terms(body.search?.tags)
+      const nameTerms = terms(body.search?.name)
+      const docs = [...engine.clusters.values()].filter((c) => {
+        if (tagTerms && !tagTerms.some((t) => (c.tags ?? []).some((tag) => tag.toLowerCase().includes(t)))) return false
+        if (nameTerms && !nameTerms.some((t) => c.name.toLowerCase().includes(t))) return false
+        return true
+      })
+      r.fulfill(clusterJson({ success: true, data: { totalCount: docs.length, data: docs.map(populateCluster) } }))
+      return
+    }
+    if (method === 'POST') {
+      const body = r.request().postDataJSON() ?? {}
+      if (!body.name || !body.unit || !Array.isArray(body.devConfigs) || body.devConfigs.length === 0) {
+        onClusterWrite?.({ method, rejected: true, body })
+        r.fulfill(clusterJson({ success: false, errors: ['Please fill all fields'] }))
+        return
+      }
+      if ([...engine.clusters.values()].some((c) => c.name === body.name)) {
+        onClusterWrite?.({ method, rejected: true, body })
+        r.fulfill(clusterJson({ success: false, errors: [`Cluster with name ${body.name} already exists`] }))
+        return
+      }
+      counters.clusterCreates++
+      const id = `clu-${++engine.nextClusterId}`
+      const doc = { _id: id, name: body.name, unit: body.unit, tags: body.tags ?? [], devConfigs: body.devConfigs }
+      engine.clusters.set(id, doc)
+      onClusterWrite?.({ method, id, body })
+      r.fulfill(clusterJson({ success: true, data: doc }))
+      return
+    }
+    if (method === 'PUT') {
+      // Full-replacement update (like live: devConfigs/tags replaced whole).
+      const body = r.request().postDataJSON() ?? {}
+      const existing = body?._id ? engine.clusters.get(body._id) : null
+      if (!body?._id || !body?.name || !existing) {
+        onClusterWrite?.({ method, rejected: true, body })
+        r.fulfill(clusterJson({ success: false, errors: [!existing ? 'Load Entity does not exist.' : 'Please fill all fields'] }))
+        return
+      }
+      if (clusterQuotaFail?.onUpdate) {
+        onClusterWrite?.({ method, rejected: true, body })
+        r.fulfill(clusterJson({ success: false, errors: ['Missing quota'] }))
+        return
+      }
+      counters.clusterPuts++
+      const doc = { ...existing, name: body.name, unit: body.unit ?? existing.unit, tags: body.tags ?? [], devConfigs: body.devConfigs ?? [] }
+      engine.clusters.set(doc._id, doc)
+      // Like live: linked cluster alerts' fan-out re-syncs with membership.
+      for (const [alertId, alert] of engine.clusterAlerts) {
+        if (alert.loadEntityID === doc._id || alert.loadEntityID?._id === doc._id) {
+          engine.fanOut.set(alertId, doc.devConfigs.length)
+        }
+      }
+      onClusterWrite?.({ method, id: doc._id, body })
+      r.fulfill(clusterJson({ success: true, data: doc }))
+      return
+    }
+    if (method === 'DELETE') {
+      const id = segments[0]
+      if (!engine.clusters.has(id)) {
+        r.fulfill(clusterJson({ success: false, errors: ['No such cluster found'] }))
+        return
+      }
+      counters.clusterDeletes++
+      engine.clusters.delete(id)
+      // Cascade: the cluster's alerts and their fan-out go with it.
+      for (const [alertId, alert] of [...engine.clusterAlerts]) {
+        const ref = typeof alert.loadEntityID === 'string' ? alert.loadEntityID : alert.loadEntityID?._id
+        if (ref === id) {
+          engine.clusterAlerts.delete(alertId)
+          engine.fanOut.delete(alertId)
+        }
+      }
+      onClusterWrite?.({ method, id })
+      r.fulfill(clusterJson({ success: true }))
+      return
+    }
+    // GET /{id}
+    const doc = engine.clusters.get(segments[0])
+    r.fulfill(
+      doc
+        ? clusterJson({ success: true, data: populateCluster(doc) })
+        : clusterJson({ success: false, errors: ['No entity found with id'] }),
+    )
+  })
+
+  // The one UNFILTERED definitions surface: fan-out children included.
+  await page.route('**/iosense-api/account/getTriggers', (r) =>
+    r.fulfill(
+      clusterJson([
+        ...[...liveDocs.values()].map((d) => ({ ...d, state: liveStates.get(d._id) ?? 'on' })),
+        ...engine.clusterAlerts.values(),
+        ...(getTriggersOmitsOrphans ? [] : engine.orphanFanOuts.values()),
+      ]),
+    ),
+  )
+
+  // ── Cluster alerts (loadentitynotifexp) ──────────────────────────────
+  await page.route('**/iosense-api/account/loadentitynotifexp**', async (r) => {
+    await clusterDelay()
+    const method = r.request().method()
+    const url = new URL(r.request().url())
+    const id = url.pathname.split('/').pop()
+    if (method === 'POST') {
+      const body = r.request().postDataJSON() ?? {}
+      // Cluster-shaped bodies only: device-trigger fields are a bug.
+      if ('state' in body || 'devID' in body || 'deviceData' in body || 'oldClusterTriggerID' in body) {
+        onClusterWrite?.({ method, surface: 'alert', rejected: true, body })
+        r.fulfill(clusterJson({ success: false, errors: ['Invalid data'] }))
+        return
+      }
+      const cluster = engine.clusters.get(body.loadEntityID)
+      if (!cluster) {
+        onClusterWrite?.({ method, surface: 'alert', rejected: true, body })
+        r.fulfill(clusterJson({ success: false, errors: ['No such clusterId Found!!'] }))
+        return
+      }
+      if (clusterQuotaFail?.onCreate) {
+        onClusterWrite?.({ method, surface: 'alert', rejected: true, body })
+        r.fulfill(
+          clusterJson({
+            success: false,
+            errors: [
+              `Insufficient quota. You need atleast ${cluster.devConfigs.length} more trigger service quota to create this trigger.`,
+            ],
+          }),
+        )
+        return
+      }
+      const titleTaken =
+        [...engine.clusterAlerts.values()].some((a) => a.title === body.title) ||
+        [...engine.orphanFanOuts.values()].some((a) => a.title === body.title)
+      if (enforceUniqueTitles && titleTaken) {
+        onClusterWrite?.({ method, surface: 'alert', rejected: true, body })
+        r.fulfill(clusterJson({ success: false, errors: ['An trigger already exists with this title.'] }))
+        return
+      }
+      counters.clusterAlertCreates++
+      const alertId = `cla-${++engine.nextClusterAlertId}`
+      const doc = { ...body, _id: alertId, state: 'on' }
+      engine.clusterAlerts.set(alertId, doc)
+      // The server fans out one hidden NotifExp per device+sensor pair.
+      engine.fanOut.set(alertId, cluster.devConfigs.length)
+      onClusterWrite?.({ method, surface: 'alert', id: alertId, body })
+      if (clusterAlertListLagReads > 0) {
+        engine.alertListLag.set(alertId, clusterAlertListLagReads)
+      }
+      const data =
+        clusterAlertCreateEcho === 'noid'
+          ? {}
+          : clusterAlertCreateEcho === 'nested'
+            ? { data: doc }
+            : clusterAlertCreateEcho === 'oid'
+              ? { ...doc, _id: { $oid: alertId } }
+              : doc
+      r.fulfill(clusterJson({ success: true, data }))
+      return
+    }
+    if (method === 'PUT') {
+      const body = r.request().postDataJSON() ?? {}
+      const existing = body?._id ? engine.clusterAlerts.get(body._id) : null
+      if (!existing) {
+        onClusterWrite?.({ method, surface: 'alert', rejected: true, body })
+        r.fulfill(clusterJson({ success: false, errors: ['No such trigger found!'] }))
+        return
+      }
+      counters.clusterAlertPuts++
+      // Live = delete + recreate under the same id; model the conservative
+      // consequence: the recreated doc comes back 'on' whatever it was.
+      const doc = { ...body, _id: existing._id, state: 'on' }
+      engine.clusterAlerts.set(existing._id, doc)
+      const cluster = engine.clusters.get(
+        typeof doc.loadEntityID === 'string' ? doc.loadEntityID : doc.loadEntityID?._id,
+      )
+      engine.fanOut.set(existing._id, cluster?.devConfigs.length ?? 0)
+      onClusterWrite?.({ method, surface: 'alert', id: existing._id, body })
+      r.fulfill(clusterJson({ success: true, data: doc }))
+      return
+    }
+    if (method === 'DELETE') {
+      if (!engine.clusterAlerts.has(id)) {
+        r.fulfill(clusterJson({ success: false, errors: ['No such trigger Exists!'] }))
+        return
+      }
+      counters.clusterAlertDeletes++
+      engine.clusterAlerts.delete(id)
+      engine.fanOut.delete(id)
+      onClusterWrite?.({ method, surface: 'alert', id })
+      r.fulfill(clusterJson({ success: true }))
+      return
+    }
+    // GET /{id} — the TOGGLE (like live): flips state, echoes NOTHING.
+    const alert = engine.clusterAlerts.get(id)
+    if (!alert) {
+      r.fulfill(clusterJson({ success: false, errors: ['this trigger doesnot exist!'] }))
+      return
+    }
+    counters.clusterAlertToggles++
+    alert.state = alert.state === 'on' ? 'off' : 'on'
+    onClusterWrite?.({ method, surface: 'alert', id, state: alert.state })
+    r.fulfill(clusterJson({ success: true }))
+  })
+
   await page.route('**/iosense-api/account/groupContact/fetch', (r) =>
     r.fulfill({
       contentType: 'application/json',

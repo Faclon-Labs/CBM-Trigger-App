@@ -134,16 +134,39 @@ export function selectAreaFilterKey(assetDevices: RawDevice[]): string {
   return firstWithAnyValue ?? AREA_FILTER_KEYS[0]
 }
 
-/** Assemble CbmAssets from list-response objects + the children map. */
+/**
+ * Composed areas from an ORDERED list of filter keys (the Settings
+ * choice): the cross-join of each key's values, space-joined —
+ * Filter 1 "SBU2" × Filter 2 ["TG Area","CW Area"] →
+ * ["SBU2 TG Area", "SBU2 CW Area"]. A key with no values on this asset
+ * is skipped for this asset (a bare "SBU2" remains when Filter 2 is
+ * empty), so partially-tagged assets still get an area.
+ */
+export function composeAssetAreas(asset: RawDevice, keys: string[]): string[] {
+  let combos: string[] = []
+  for (const key of keys) {
+    const values = parseAssetAreas(asset, key)
+    if (values.length === 0) continue
+    combos =
+      combos.length === 0
+        ? values
+        : combos.flatMap((prefix) => values.map((value) => `${prefix} ${value}`))
+  }
+  return [...new Set(combos)]
+}
+
+/** Assemble CbmAssets from list-response objects + the children map.
+ *  `areaKeys` is the Settings composition; [] = auto single-key pick. */
 export function buildAssets(
   assetDevices: RawDevice[],
   childrenByAsset: Map<string, string[]>,
+  areaKeys: string[] = [],
 ): CbmAsset[] {
-  const filterKey = selectAreaFilterKey(assetDevices)
+  const autoKey = areaKeys.length === 0 ? selectAreaFilterKey(assetDevices) : null
   return assetDevices.map((asset) => ({
     assetId: asset.devID,
     assetName: asset.devName,
-    areas: parseAssetAreas(asset, filterKey),
+    areas: autoKey ? parseAssetAreas(asset, autoKey) : composeAssetAreas(asset, areaKeys),
     childDeviceIds: childrenByAsset.get(asset.devID) ?? [],
   }))
 }

@@ -7,6 +7,8 @@ import {
   type CbmAsset,
 } from '../services/assets'
 import { parseDevice, type DeviceInventoryRow, type ParentAssetInfo } from '../services/cbmParser'
+import type { RawDevice } from '../services/devices'
+import { getUiSettingsSnapshot } from '../services/uiSettings'
 import { assertCbmConfigComplete, CBM_CONFIG } from '../config/cbm'
 
 export type InventoryStatus = 'idle' | 'loading' | 'ready' | 'error'
@@ -24,10 +26,34 @@ interface InventoryCache {
   rows: DeviceInventoryRow[]
   assets: CbmAsset[]
   areaOptions: string[]
+  /** Raw inputs kept so an area-composition change (Settings) can rebuild
+   *  rows without refetching the platform. */
+  raw: {
+    assetDevices: RawDevice[]
+    childrenByAsset: Map<string, string[]>
+    devices: RawDevice[]
+  }
 }
 
 /** Module-level cache: back-navigation/remount doesn't refetch. */
 let cache: InventoryCache | null = null
+
+/** Parent lookup: first asset claiming a device wins. */
+function buildParentLookup(assets: CbmAsset[]): Map<string, ParentAssetInfo> {
+  const parentByDevice = new Map<string, ParentAssetInfo>()
+  for (const asset of assets) {
+    for (const devID of asset.childDeviceIds) {
+      if (!parentByDevice.has(devID)) {
+        parentByDevice.set(devID, {
+          assetId: asset.assetId,
+          assetName: asset.assetName,
+          areas: asset.areas,
+        })
+      }
+    }
+  }
+  return parentByDevice
+}
 
 function deriveAreaOptions(assets: CbmAsset[]): string[] {
   const master = assets.find((a) => a.assetId === CBM_CONFIG.assets.masterAssetId)
@@ -67,28 +93,21 @@ export function useDeviceInventory() {
       )
       if (!isCurrent()) return
 
-      const assets = buildAssets(assetDevices, childrenByAsset)
+      const assets = buildAssets(
+        assetDevices,
+        childrenByAsset,
+        getUiSettingsSnapshot().areaFilterKeys,
+      )
       const areaOptions = deriveAreaOptions(assets)
 
       // Parent lookup: first asset claiming a device wins.
-      const parentByDevice = new Map<string, ParentAssetInfo>()
-      for (const asset of assets) {
-        for (const devID of asset.childDeviceIds) {
-          if (!parentByDevice.has(devID)) {
-            parentByDevice.set(devID, {
-              assetId: asset.assetId,
-              assetName: asset.assetName,
-              areas: asset.areas,
-            })
-          }
-        }
-      }
+      const parentByDevice = buildParentLookup(assets)
 
       const devices = await fetchDevicesByIds([...parentByDevice.keys()])
       if (!isCurrent()) return
 
       const rows = devices.map((d) => parseDevice(d, parentByDevice.get(d.devID) ?? null))
-      cache = { rows, assets, areaOptions }
+      cache = { rows, assets, areaOptions, raw: { assetDevices, childrenByAsset, devices } }
       setState({ rows, assets, areaOptions, status: 'ready', error: null })
     } catch (cause) {
       if (isCurrent()) {
@@ -120,5 +139,24 @@ export function useDeviceInventory() {
     void load()
   }, [load])
 
-  return { ...state, refresh }
+  /**
+   * Re-derive areas (and rows) from the cached raw platform data under
+   * the CURRENT settings — an area-composition change must not refetch.
+   */
+  const recomputeAreas = useCallback(() => {
+    if (!cache) return
+    const { assetDevices, childrenByAsset, devices } = cache.raw
+    const assets = buildAssets(
+      assetDevices,
+      childrenByAsset,
+      getUiSettingsSnapshot().areaFilterKeys,
+    )
+    const areaOptions = deriveAreaOptions(assets)
+    const parentByDevice = buildParentLookup(assets)
+    const rows = devices.map((d) => parseDevice(d, parentByDevice.get(d.devID) ?? null))
+    cache = { rows, assets, areaOptions, raw: cache.raw }
+    setState((s) => ({ ...s, rows, assets, areaOptions }))
+  }, [])
+
+  return { ...state, refresh, recomputeAreas }
 }

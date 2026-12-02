@@ -36,9 +36,11 @@
     ```
     src/
     ├── components/     # UI components
-    ├── services/       # IOsense SDK calls
+    ├── features/       # Page features (inventory, analysis)
+    ├── hooks/          # Config/state hooks (alert, cluster, filters)
+    ├── services/       # IOsense SDK calls (incl. cluster* services)
     ├── auth/          # Login/token management
-    └── tests/         # Playwright tests
+    └── tests/         # Playwright tests (stub-routes.mjs = platform stub)
     iosense.md         # API tracking
     .env.example       # Config template
     ```

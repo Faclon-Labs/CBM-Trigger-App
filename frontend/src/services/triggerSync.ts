@@ -1,12 +1,7 @@
 import { CBM_CONFIG, CBM_LEVELS, eventCategoryNames, type CbmLevel, type CbmSensorKey } from '../config/cbm'
 import {
-  alertTypeFor,
-  channelFor,
-  durationFor,
-  escalationRepeatCount,
   recipientInSeverity,
   isConfiguredBase,
-  occFromDuration,
   isConfiguredLevel,
   type CbmAlertConfig,
   type SensorAlertEntry,
@@ -15,7 +10,7 @@ import {
 } from './alertConfig'
 import type { DeviceInventoryRow } from './cbmParser'
 import { contactByKey, type Contact } from './contacts'
-import { escalationTiming, settingsFingerprint } from './appSettings'
+import { settingsFingerprint } from './appSettings'
 import {
   ensureEventCategories,
   resolveCategoryId,
@@ -40,6 +35,26 @@ import {
   type TriggerPayload,
 } from './triggers'
 import { api, ApiError } from './iosense/api'
+import {
+  HandledOpError,
+  OPS_CONCURRENCY,
+  REF_FLUSH_EVERY,
+  createLimiter,
+  djb2,
+  policyFingerprint,
+  withRetry,
+} from './syncCore'
+import {
+  buildClusterGate,
+  clusterPoliciesOf,
+  clusterWorld,
+  computeClusterOps,
+  countClusterOps,
+  runClusterPhase,
+  type ClusterBridge,
+  type ClusterGate,
+} from './clusterSync'
+import { clusterFor } from './clusterConfig'
 
 /**
  * Reconciles the app's alert policies with the platform trigger engine.
@@ -88,6 +103,8 @@ export interface TriggerSyncState {
   halted: string | null
   /** Engine writes skipped because of that halt. */
   skippedOps: number
+  /** Per cluster key: issues from the cluster phase (quota, rejects…). */
+  clusterIssues: Record<string, string[]>
   lastSyncAt: number | null
 }
 
@@ -142,6 +159,11 @@ interface DesiredTrigger {
 
 let ctx: SyncContext | null = null
 let bridge: ConfigBridge | null = null
+let clusterBridge: ClusterBridge | null = null
+let clustersLoaded = false
+/** Persisted ui settings hydrate appSettings (part of every trigger
+ *  hash) — detection and sync wait for them like they wait for configs. */
+let uiSettingsLoaded = false
 let running = false
 let dirty = false
 // Pending-drift detection bookkeeping (see maybeDetectPending).
@@ -159,6 +181,7 @@ let state: TriggerSyncState = {
   adopted: 0,
   halted: null,
   skippedOps: 0,
+  clusterIssues: {},
   lastSyncAt: null,
 }
 const listeners = new Set<(state: TriggerSyncState) => void>()
@@ -175,6 +198,27 @@ export function getSyncState(): TriggerSyncState {
 /** The live alert config as the hook holds it; null before the bridge exists. */
 export function getLatestConfigSnapshot(): CbmAlertConfig | null {
   return bridge?.getLatestConfig() ?? null
+}
+
+/** devIDs monitored through an enabled, base-configured cluster policy —
+ *  for pages (Analysis) that read policies outside the inventory hooks. */
+export function getClusterMonitoredSnapshot(rows: DeviceInventoryRow[]): Set<string> {
+  const monitored = new Set<string>()
+  const clusters = clusterBridge?.getLatestClusters()
+  const config = bridge?.getLatestConfig()
+  if (!clusters || !config) return monitored
+  const gate = { clusters, config }
+  const { membership } = clusterWorld(gate.config, gate.clusters, rows)
+  for (const [devID, sensors] of membership) {
+    for (const key of Object.values(sensors)) {
+      const entry = key ? clusters.entries[key] : null
+      if (entry && entry.policy.enabled && isConfiguredBase(entry.policy.base)) {
+        monitored.add(devID)
+        break
+      }
+    }
+  }
+  return monitored
 }
 
 export function subscribeSyncState(listener: (state: TriggerSyncState) => void): () => void {
@@ -212,6 +256,25 @@ export function registerConfigBridge(next: ConfigBridge): void {
   bridge = next
 }
 
+/** useClusterConfig registers cluster access + ref write-back exactly once.
+ *  Optional: with no cluster bridge the sync behaves as before clusters. */
+export function registerClusterBridge(next: ClusterBridge): void {
+  clusterBridge = next
+}
+
+/** Called once the persisted cluster config has loaded (detection gate). */
+export function notifyClustersLoaded(): void {
+  clustersLoaded = true
+  void maybeDetectPending()
+}
+
+/** Called once the persisted ui settings have loaded (detection gate —
+ *  they feed settingsFingerprint and therefore every trigger hash). */
+export function notifyUiSettingsLoaded(): void {
+  uiSettingsLoaded = true
+  void maybeDetectPending()
+}
+
 /** Called once the persisted alert config has loaded (detection gate). */
 export function notifyConfigLoaded(): void {
   configLoaded = true
@@ -230,39 +293,6 @@ export function requestSync(): void {
 // ---------------------------------------------------------------------------
 // Hashing
 
-function djb2(text: string): string {
-  let hash = 5381
-  for (let i = 0; i < text.length; i++) {
-    hash = ((hash << 5) + hash + text.charCodeAt(i)) | 0
-  }
-  return (hash >>> 0).toString(36)
-}
-
-/**
- * Recipient membership AS THE ENGINE WILL SEE IT: each key paired with the
- * channel it resolves to. The channel has to be in here — it prunes the
- * address arrays in the payload, so a mail→SMS switch with the same people
- * is a real document change that would otherwise hash identical and never
- * re-sync.
- */
-function sortedResolvedEmails(
-  recipients: string[],
-  contacts: Contact[],
-  entry: Pick<SensorAlertEntry, 'channels' | 'severities'>,
-  severity: CbmLevel,
-): string[] {
-  return recipients
-    .flatMap((key) => {
-      // Out-of-scope recipients are not on this severity's trigger, so they
-      // must not be in its fingerprint either — otherwise a scope flip would
-      // re-sync a trigger whose document did not change.
-      if (!recipientInSeverity(key, entry.severities, severity)) return []
-      const contact = contactByKey(contacts, key)
-      return contact ? [`${key.toLowerCase()}:${channelFor(key, entry.channels, contact)}`] : []
-    })
-    .sort()
-}
-
 /**
  * Fingerprint of everything that changes the engine document. Excludes the
  * scope snapshot (changes every reading) and contact details (only emails
@@ -279,9 +309,6 @@ function slotHash(
   categoryId: string | null,
   escalationCategoryIds: (string | null)[],
 ): string {
-  // Matrix level numbers skip levels with no recipient in this severity's
-  // scope, exactly as the payload does.
-  let matrixLevel = 0
   return djb2(
     JSON.stringify([
       TRIGGER_BUILDER_VERSION,
@@ -293,39 +320,9 @@ function slotHash(
       channel,
       severity,
       limit,
-      // Per-severity: a split slot sends a different duration (and, for the
-      // base, a different nType) to each severity's trigger.
-      // Re-derived like the payload (see triggers.ts) so a poll-rate change
-      // is a real hash change rather than a silent divergence.
-      entry.base
-        ? occFromDuration(
-            durationFor(entry.base, severity).time,
-            durationFor(entry.base, severity).timeFormat,
-          )
-        : null,
-      alertTypeFor(entry.base, severity),
-      sortedResolvedEmails(entry.base?.recipients ?? [], contacts, entry, severity),
-      entry.escalations
-        .filter(isConfiguredLevel)
-        .map((level) => {
-          const condition = durationFor(level, severity)
-          const inScope = level.recipients.some((key) =>
-            recipientInSeverity(key, entry.severities, severity),
-          )
-          const escalationCategoryId = inScope ? escalationCategoryIds[matrixLevel++] ?? '' : ''
-          return [
-            // The value actually SENT — under 'baseRepeats' that is the base
-            // multiple, so changing the base's duration re-syncs its levels.
-            escalationTiming() === 'baseRepeats'
-              ? escalationRepeatCount(level, entry.base, severity)
-              : condition.occValue,
-            condition.time,
-            condition.timeFormat,
-            sortedResolvedEmails(level.recipients, contacts, entry, severity),
-            // Inside the per-level tuple so level-less slots hash unchanged.
-            escalationCategoryId,
-          ]
-        }),
+      // Policy half (base occ/nType, recipients with channels, per-level
+      // tuples) — shared with cluster hashes; see syncCore.policyFingerprint.
+      ...policyFingerprint(entry, severity, contacts, escalationCategoryIds),
       categoryId ?? '',
       currentTimezone(),
     ]),
@@ -345,6 +342,7 @@ export function computeDesiredTriggers(
   rows: DeviceInventoryRow[],
   contacts: Contact[],
   categories: Map<string, string>,
+  clusterGate?: ClusterGate,
 ): DesiredComputation {
   const desired: DesiredTrigger[] = []
   const warnings: string[] = []
@@ -355,6 +353,11 @@ export function computeDesiredTriggers(
     const onDevice = new Set((row.raw.sensors ?? []).map((s) => s.sensorId))
 
     for (const sensor of CBM_CONFIG.sensorOrder) {
+      // Cluster wins: a device claimed by a CONFIGURED cluster for this
+      // sensor has no per-device triggers desired — its stored refs fall
+      // into the delete branch of computeSyncOps (gated there until the
+      // cluster alert actually exists).
+      if (clusterGate && clusterFor(clusterGate.membership, row.devID, sensor)) continue
       const entry = sensors[sensor]
       // Disabled policies stay DESIRED (as state:'off') so their existing
       // engine triggers are silenced in place rather than deleted; ones
@@ -694,59 +697,6 @@ function haltWarning(skipped: number, reason: string): string {
 // ---------------------------------------------------------------------------
 // Reconcile
 
-function createLimiter(width: number) {
-  let active = 0
-  const queue: (() => void)[] = []
-  return async function limit<T>(task: () => Promise<T>): Promise<T> {
-    if (active >= width) {
-      await new Promise<void>((resolve) => queue.push(resolve))
-    }
-    active++
-    try {
-      return await task()
-    } finally {
-      active--
-      queue.shift()?.()
-    }
-  }
-}
-
-// Low on purpose: the notifexp backend occasionally errors on concurrent
-// writes to one account ("MongooseError: Cannot set a document's session to
-// a session that has ended"). That error is transient and withRetry absorbs
-// it with backoff, so a small window is safe — it lets the awaited ref-save
-// of one create overlap the engine writes of others, which is what turns a
-// 10-minute 800-trigger run into minutes. Do not raise further without
-// watching the failure rate on a real account.
-const OPS_CONCURRENCY = 3
-
-/**
- * Engine writes occasionally fail transiently (the Mongoose session error
- * above). Retry with a short backoff; duplicate-title failures are
- * permanent (retrying a half-applied create would just duplicate it).
- */
-async function withRetry<T>(task: () => Promise<T>): Promise<T> {
-  let lastError: unknown
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 500 * attempt))
-    try {
-      return await task()
-    } catch (cause) {
-      lastError = cause
-      const message = cause instanceof Error ? cause.message : String(cause)
-      // Deterministic failures (duplicate title; the engine's null-deref
-      // crash on a missing _id; missing triggers; 404s) — retrying cannot
-      // help.
-      if (/already exists|cannot read propert|no longer exists/i.test(message)) throw cause
-      if (cause instanceof ApiError && cause.status === 404) throw cause
-    }
-  }
-  throw lastError
-}
-
-/** An op whose failure was already reported with a specific warning. */
-class HandledOpError extends Error {}
-
 type SyncOp =
   | { kind: 'create'; slot: DesiredTrigger }
   /** Content changed → in-place full-doc PUT (id stable); DELETE +
@@ -765,6 +715,7 @@ interface RunSummary {
   adopted: number
   halted: string | null
   skippedOps: number
+  clusterIssues: Record<string, string[]>
 }
 
 /**
@@ -776,8 +727,16 @@ export function computeSyncOps(
   rows: DeviceInventoryRow[],
   contacts: Contact[],
   categories: Map<string, string>,
-): { ops: SyncOp[]; warnings: string[] } {
-  const { desired, warnings } = computeDesiredTriggers(config, rows, contacts, categories)
+  clusterGate?: ClusterGate,
+): { ops: SyncOp[]; warnings: string[]; notes: string[] } {
+  const notes: string[] = []
+  const { desired, warnings } = computeDesiredTriggers(
+    config,
+    rows,
+    contacts,
+    categories,
+    clusterGate,
+  )
 
   const stored = config.triggers ?? {}
   const desiredByKey = new Map<string, DesiredTrigger>()
@@ -803,6 +762,8 @@ export function computeSyncOps(
   // the current inventory — a device missing from rows may just be a load
   // gap, and deleting its triggers on that evidence would be wrong.
   const rowIds = new Set(rows.map((r) => r.devID))
+  const rowNames = new Map(rows.map((r) => [r.devID, r.devName]))
+  const handedOver = new Set<string>()
   for (const [devID, sensors] of Object.entries(stored)) {
     if (!rowIds.has(devID)) continue
     for (const [sensor, channels] of Object.entries(sensors)) {
@@ -810,36 +771,44 @@ export function computeSyncOps(
         for (const severity of CBM_LEVELS) {
           const ref = levels[severity]
           if (!ref) continue
-          if (!desiredByKey.has(`${devID}|${sensor}|${channel}|${severity}`)) {
-            ops.push({ kind: 'delete', devID, sensor: sensor as CbmSensorKey, channel, severity, id: ref.id })
+          if (desiredByKey.has(`${devID}|${sensor}|${channel}|${severity}`)) continue
+          // Safe hand-over: a slot released to a cluster is deleted only
+          // once the cluster alert for its severity exists (or the cluster
+          // intentionally skips that severity) — a failed cluster create
+          // must never leave a coverage gap.
+          const clusterKey = clusterGate
+            ? clusterFor(clusterGate.membership, devID, sensor as CbmSensorKey)
+            : null
+          if (clusterKey && !clusterGate!.releasable(clusterKey, severity)) {
+            handedOver.add(
+              `${rowNames.get(devID) ?? devID} ${CBM_CONFIG.sensors[sensor as CbmSensorKey].label}: kept until cluster "${clusterGate!.clusterNameOf(clusterKey)}" alerts are created`,
+            )
+            continue
           }
+          ops.push({ kind: 'delete', devID, sensor: sensor as CbmSensorKey, channel, severity, id: ref.id })
         }
       }
     }
   }
+  notes.push(...handedOver)
 
-  return { ops, warnings }
+  return { ops, warnings, notes }
 }
-
-/**
- * Batch size for ref persistence of ops that CANNOT orphan anything
- * (update / toggle / delete — the engine object already exists and its id
- * is already stored). Creates never wait for this batch: their id is
- * flushed and awaited immediately, see the create path below.
- */
-const REF_FLUSH_EVERY = 10
 
 async function reconcile(context: SyncContext, configBridge: ConfigBridge): Promise<RunSummary> {
   const { rows, contacts } = context
   const config = configBridge.getLatestConfig()
+  const clusters = clusterBridge?.getLatestClusters() ?? null
 
   // A sync run is allowed to write, so missing ENMS categories are created
-  // here (never in the read-only pending detection).
+  // here (never in the read-only pending detection). Cluster policies need
+  // the same categories as device ones.
   const categoryWarnings: string[] = []
   const categories = await ensureEventCategories(
     config,
     await resolveEventCategoryIds(),
     categoryWarnings,
+    clusters ? clusterPoliciesOf(clusters) : [],
   )
   // Adoptions made at load (memory only) become durable in this run, so
   // they count as this run's adoptions.
@@ -852,8 +821,22 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
   // List the engine before any run that would CREATE (or the session's
   // first run): a slot whose document already exists is adopted instead of
   // collided with. Runs that only update/toggle skip the list.
-  const pre = computeSyncOps(config, rows, contacts, categories)
-  const needsList = engineIndex === null || pre.ops.some((op) => op.kind === 'create')
+  const preGate = clusters
+    ? buildClusterGate(clusters, config, rows, contacts, categories)
+    : undefined
+  const pre = computeSyncOps(config, rows, contacts, categories, preGate)
+  const preClusterOps = clusters
+    ? computeClusterOps(clusters, config, rows, contacts, categories)
+    : null
+  const clusterWantsList =
+    preClusterOps != null &&
+    (preClusterOps.groups.some(
+      (group) =>
+        group.ensure?.mode === 'create' || group.alerts.some((op) => op.kind === 'create'),
+    ) ||
+      countClusterOps(preClusterOps) > 0)
+  const needsList =
+    engineIndex === null || pre.ops.some((op) => op.kind === 'create') || clusterWantsList
   try {
     if (needsList) {
       const engine = await reconcileRefsWithEngine(
@@ -883,15 +866,99 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
       adopted,
       halted: reason,
       skippedOps: pre.ops.length,
+      clusterIssues: {},
     }
   }
-  const diff = computeSyncOps(configBridge.getLatestConfig(), rows, contacts, categories)
-  const warnings = diff.warnings
-  warnings.unshift(...categoryWarnings, ...preWarnings)
+
+  // ── Cluster phase FIRST: platform clusters + cluster alerts. Device
+  // deletes released to a cluster are gated on the refs this phase saves,
+  // so the device diff below is computed AFTER it with a fresh gate.
+  const warnings: string[] = []
+  const clusterHaltRef = { halted: null as string | null }
+  let clusterFailed = 0
+  let clusterSkipped = 0
+  let clusterIssues: Record<string, string[]> = {}
+  // ONE progress bar (and ETA) across both phases: total starts as the
+  // cluster units + the pre-gate device diff, then is corrected to the
+  // real device diff once the cluster phase has run (the gate only
+  // shrinks it). Purge cleanups are untracked extras — Math.max keeps
+  // `done` from overtaking the total.
+  const runStartedAt = Date.now()
+  let progressDone = 0
+  let progressTotal = (preClusterOps ? countClusterOps(preClusterOps) : 0) + pre.ops.length
+  const tickProgress = () => {
+    progressDone++
+    progressTotal = Math.max(progressTotal, progressDone)
+    setState({ progress: { done: progressDone, total: progressTotal, startedAt: runStartedAt } })
+  }
+  if (clusterBridge) {
+    if (progressTotal > 0) {
+      setState({ progress: { done: 0, total: progressTotal, startedAt: runStartedAt } })
+    }
+    const phase = await runClusterPhase({
+      bridge: clusterBridge,
+      alertConfig: config,
+      rows,
+      contacts,
+      categories,
+      engineList: engineIndex?.list ?? null,
+      limit: createLimiter(OPS_CONCURRENCY),
+      warnings,
+      notes,
+      haltRef: clusterHaltRef,
+      humanizeSaveError,
+      onOpDone: tickProgress,
+    })
+    clusterFailed = phase.failedOps
+    clusterSkipped = phase.skippedOps
+    clusterIssues = phase.clusterIssues
+    adopted += phase.adopted
+    if (phase.dirty) dirty = true
+    if (clusterHaltRef.halted) {
+      const reason = clusterHaltRef.halted
+      const remaining = computeSyncOps(
+        configBridge.getLatestConfig(),
+        rows,
+        contacts,
+        categories,
+        buildClusterGate(clusterBridge.getLatestClusters(), config, rows, contacts, categories),
+      )
+      return {
+        warnings: [haltWarning(remaining.ops.length, reason), ...categoryWarnings, ...preWarnings, ...warnings],
+        notes,
+        failedOps: clusterFailed,
+        adopted,
+        halted: reason,
+        skippedOps: clusterSkipped + remaining.ops.length,
+        clusterIssues,
+      }
+    }
+  }
+
+  const postGate = clusterBridge
+    ? buildClusterGate(
+        clusterBridge.getLatestClusters(),
+        configBridge.getLatestConfig(),
+        rows,
+        contacts,
+        categories,
+      )
+    : undefined
+  const diff = computeSyncOps(configBridge.getLatestConfig(), rows, contacts, categories, postGate)
+  warnings.unshift(...categoryWarnings, ...preWarnings, ...diff.warnings)
+  notes.push(...diff.notes)
   const ops: SyncOp[] = [...diff.ops, ...purge.map((target) => ({ kind: 'purge' as const, ...target }))]
 
   if (ops.length === 0) {
-    return { warnings, notes, failedOps: 0, adopted, halted: null, skippedOps: 0 }
+    return {
+      warnings,
+      notes,
+      failedOps: clusterFailed,
+      adopted,
+      halted: null,
+      skippedOps: clusterSkipped,
+      clusterIssues,
+    }
   }
 
   // One batched last-value call for every slot being written.
@@ -909,9 +976,12 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
 
   const limit = createLimiter(OPS_CONCURRENCY)
   let failedOps = 0
-  let done = 0
-  const startedAt = Date.now()
-  setState({ progress: { done: 0, total: ops.length, startedAt } })
+  // The cluster phase already advanced the shared bar; fold the REAL
+  // device diff into the total (the pre-gate estimate may differ).
+  progressTotal = progressDone + ops.length
+  setState({
+    progress: { done: progressDone, total: progressTotal, startedAt: runStartedAt },
+  })
   const refBuffer: TriggerRefUpdate[] = []
   const flushRefs = (): Promise<void> =>
     refBuffer.length > 0 ? configBridge.applyTriggerRefs(refBuffer.splice(0)) : Promise.resolve()
@@ -1159,8 +1229,7 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
             `Failed to ${what}: ${cause instanceof Error ? cause.message : String(cause)}${hint}`,
           )
         } finally {
-          done++
-          setState({ progress: { done, total: ops.length, startedAt } })
+          tickProgress()
           // Batch the rest (update / toggle / delete refs): those ids are
           // already stored, so losing the buffer costs a re-check, never an
           // untracked trigger. Creates flushed themselves above.
@@ -1180,7 +1249,15 @@ async function reconcile(context: SyncContext, configBridge: ConfigBridge): Prom
   }
   if (halted) warnings.push(haltWarning(skippedOps, halted))
 
-  return { warnings, notes, failedOps, adopted: adopted + adoptedInRun, halted, skippedOps }
+  return {
+    warnings,
+    notes,
+    failedOps: failedOps + clusterFailed,
+    adopted: adopted + adoptedInRun,
+    halted,
+    skippedOps: skippedOps + clusterSkipped,
+    clusterIssues,
+  }
 }
 
 /** Leaving mid-run would abandon queued engine writes — warn first. */
@@ -1212,6 +1289,7 @@ async function run(): Promise<void> {
           adopted: summary.adopted,
           halted: summary.halted,
           skippedOps: summary.skippedOps,
+          clusterIssues: summary.clusterIssues,
           lastSyncAt: Date.now(),
         })
       } catch (cause) {
@@ -1225,6 +1303,7 @@ async function run(): Promise<void> {
           adopted: 0,
           halted: null,
           skippedOps: 0,
+          clusterIssues: {},
           lastSyncAt: Date.now(),
         })
       }
@@ -1245,16 +1324,26 @@ async function run(): Promise<void> {
  */
 async function maybeDetectPending(): Promise<void> {
   if (!bridge || !ctx?.ready || !configLoaded || running || dirty || hasEverSynced) return
+  // With a cluster bridge registered, detection also waits for the cluster
+  // doc — half-loaded state would misread cluster slots as device drift.
+  if (clusterBridge && !clustersLoaded) return
+  // Settings hydrate the hash inputs; comparing against defaults would
+  // report phantom drift on every document.
+  if (!uiSettingsLoaded) return
   if (state.status !== 'idle' && state.status !== 'pending') return
 
   const config = bridge.getLatestConfig()
+  const clusters = clusterBridge?.getLatestClusters() ?? null
   // Cheap no-network precheck: nothing enabled-with-base and no stored refs
   // → fresh account, skip even the category fetch.
   const hasStoredRefs = Object.keys(config.triggers ?? {}).length > 0
   const hasActivePolicy = Object.values(config.devices).some((sensors) =>
     Object.values(sensors).some((entry) => entry?.enabled && isConfiguredBase(entry.base)),
   )
-  if (!hasStoredRefs && !hasActivePolicy) {
+  const hasClusterState =
+    clusters != null &&
+    (Object.keys(clusters.entries).length > 0 || Object.keys(clusters.refs ?? {}).length > 0)
+  if (!hasStoredRefs && !hasActivePolicy && !hasClusterState) {
     if (state.status === 'pending') setState({ status: 'idle', pendingOps: 0 })
     return
   }
@@ -1292,8 +1381,17 @@ async function maybeDetectPending(): Promise<void> {
   }
   if (seq !== detectSeq || running || hasEverSynced || !ctx) return
 
-  const { ops } = computeSyncOps(bridge.getLatestConfig(), ctx.rows, ctx.contacts, categories)
-  const pendingOps = ops.length + purgeCount
+  const latestClusters = clusterBridge?.getLatestClusters() ?? null
+  const gate = latestClusters
+    ? buildClusterGate(latestClusters, bridge.getLatestConfig(), ctx.rows, ctx.contacts, categories)
+    : undefined
+  const { ops } = computeSyncOps(bridge.getLatestConfig(), ctx.rows, ctx.contacts, categories, gate)
+  const clusterPending = latestClusters
+    ? countClusterOps(
+        computeClusterOps(latestClusters, bridge.getLatestConfig(), ctx.rows, ctx.contacts, categories),
+      )
+    : 0
+  const pendingOps = ops.length + purgeCount + clusterPending
   if (pendingOps > 0) {
     setState({ status: 'pending', pendingOps, adopted, notes })
   } else if (state.status === 'pending') {

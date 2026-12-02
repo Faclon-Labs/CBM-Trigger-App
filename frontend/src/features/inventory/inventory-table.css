@@ -17,7 +17,7 @@
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
 }
 
 .inventory-table th,
@@ -31,7 +31,7 @@
 .inventory-table thead th {
   color: color-mix(in srgb, var(--tone-accent) 72%, var(--text-default-secondary));
   font-weight: 600;
-  font-size: 11px;
+  font-size: var(--fs-xs, 11px);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   /* Accent-washed header so it separates clearly from the white body.
@@ -70,7 +70,7 @@
   text-align: center;
   text-transform: none;
   letter-spacing: 0.02em;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
 }
 
 /* Single line under the whole header — no extra mid line between the
@@ -81,10 +81,18 @@
 }
 
 .inventory-table th.col-limit-sub {
-  font-size: 10px;
+  font-size: var(--fs-2xs, 10px);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--text-default-tertiary, #a1a1aa);
+}
+
+/* Threshold values and their Warning/Critical labels sit centered in
+   both axes (the global td rule already gives vertical middle) — in the
+   device table AND the cluster table's plain value cells. */
+.inventory-table th.col-limit-sub,
+.inventory-table td.col-limit-sub {
+  text-align: center;
 }
 
 /* Severity-coded limit columns: the tint rides ON TOP of the row
@@ -145,11 +153,11 @@
   text-align: center;
   text-transform: none;
   letter-spacing: 0.02em;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
 }
 
 .inventory-table th.col-escalation {
-  font-size: 10px;
+  font-size: var(--fs-2xs, 10px);
 }
 
 
@@ -186,11 +194,11 @@
   max-width: 280px;
 }
 
-/* Cluster view has no select column — pin the identity column at the edge,
-   otherwise it overhangs and clips the Status cell. */
-.inventory-table[data-testid='grouped-table'] th.col-device,
-.inventory-table[data-testid='grouped-table'] td.col-device {
-  left: 0;
+/* Cluster view: same sticky select+identity pair as the device table,
+   wider identity column for the long group names. */
+.inventory-table[data-testid='cluster-table'] th.col-device,
+.inventory-table[data-testid='cluster-table'] td.col-device {
+  min-width: 260px;
 }
 
 .inventory-table th.col-select,
@@ -327,7 +335,7 @@
 }
 
 .limit-value {
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
@@ -343,7 +351,7 @@
 
 .threshold-unit {
   color: var(--text-default-tertiary, #a1a1aa);
-  font-size: 11px;
+  font-size: var(--fs-xs, 11px);
   font-weight: 400;
 }
 
@@ -367,7 +375,7 @@
   gap: var(--spacing-4, 4px);
   padding: 3px 10px;
   border-radius: var(--r-chip);
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   font-weight: 600;
 }
 
@@ -410,13 +418,13 @@
 }
 
 .group-name {
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
   font-weight: 600;
   color: var(--text-default-primary, #18181b);
 }
 
 .group-count {
-  font-size: 11px;
+  font-size: var(--fs-xs, 11px);
   color: var(--text-default-tertiary, #a1a1aa);
 }
 
@@ -425,7 +433,7 @@
   align-items: center;
   border: 1px dashed var(--border-gray-strong, #d4d4d8);
   color: var(--text-default-tertiary, #a1a1aa);
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   font-style: italic;
 }
 
@@ -477,7 +485,7 @@
   top: 50%;
   transform: translateY(-50%);
   color: var(--text-default-tertiary, #a1a1aa);
-  font-size: 14px;
+  font-size: var(--fs-md, 14px);
   pointer-events: none;
 }
 
@@ -493,7 +501,7 @@
   border: 1px solid var(--border-gray-subtle, #ececef);
   border-radius: 10px;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   color: inherit;
   text-align: left;
   cursor: pointer;
@@ -516,7 +524,7 @@
 }
 
 .esc-level {
-  font-size: 10px;
+  font-size: var(--fs-2xs, 10px);
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -690,4 +698,14 @@
   100% {
     background-position: -200% 0;
   }
+}
+
+
+/* Numbers that align vertically read as data, not prose. */
+.limit-value,
+.sync-progress-label,
+.col-limit-sub,
+.inventory-count,
+.group-count {
+  font-variant-numeric: tabular-nums;
 }

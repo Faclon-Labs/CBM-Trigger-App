@@ -16,6 +16,13 @@ export interface RawParam {
 }
 
 export interface RawDevice {
+  /**
+   * UserDevice Mongo ObjectId. Present on findUserDevices rows (raw
+   * UserDevice aggregation docs); required to reference the device in a
+   * platform cluster's devConfigs (services/clusters.ts). Confirmed live
+   * 2026-12-01 (devices_search_by_field returns the same record ids).
+   */
+  _id?: string
   devID: string
   devName: string
   devTypeID: string

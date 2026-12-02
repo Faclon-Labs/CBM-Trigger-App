@@ -129,6 +129,14 @@ export interface EngineTriggerDoc {
   deviceData?: { sensorId?: string; sensorName?: string; unit?: string }[]
   leftExp?: string
   tags?: string[]
+  /**
+   * Present only on cluster (LoadEntityNotifExp) documents, which the
+   * list endpoint merges in alongside device triggers. May be a bare id
+   * or a populated cluster document.
+   */
+  loadEntityID?: string | { _id?: string }
+  /** Present on the hidden per-pair fan-out docs (excluded from the list). */
+  loadEntityNotifExpID?: unknown
 }
 
 export interface EngineTriggerList {
@@ -176,6 +184,30 @@ export async function listTriggers(): Promise<EngineTriggerList | null> {
   }
 }
 
+/**
+ * EVERY NotifExp document of this user, UNFILTERED — unlike the merged
+ * list above, this one includes the hidden per-pair fan-out children of
+ * cluster alerts (loadEntityNotifExpID set) and definitions carrying a
+ * loadEntityID. Bare-array response (no {success,data} envelope). The
+ * cluster sweep needs it: orphaned fan-out children hold their parent's
+ * TITLE while being invisible everywhere else, which blocks re-creates
+ * with "already exists" for a trigger nobody can see (live 2026-12-02).
+ */
+export async function listAllDefinitions(): Promise<EngineTriggerDoc[] | null> {
+  let response: unknown
+  try {
+    response = await api.get<unknown>('/account/getTriggers')
+  } catch (cause) {
+    if (cause instanceof ApiError && [400, 404, 405].includes(cause.status)) return null
+    throw cause
+  }
+  if (!Array.isArray(response)) return null
+  return response.filter(
+    (d): d is EngineTriggerDoc =>
+      d != null && typeof d === 'object' && typeof (d as { _id?: unknown })._id === 'string',
+  )
+}
+
 export interface ManagedSlot {
   devID: string
   sensor: CbmSensorKey
@@ -211,6 +243,10 @@ const severityFromWord = (word: string): CbmLevel => (/^warn/i.test(word) ? 'war
  * structured fields — any disagreement means "not ours", never a guess.
  */
 export function parseManagedSlot(doc: EngineTriggerDoc): ManagedSlot | null {
+  // Cluster (LoadEntityNotifExp) documents ride in the same list but are a
+  // different id namespace with their own marker — never a device slot, and
+  // never counted as "unmanaged" device triggers.
+  if (doc.loadEntityID != null || doc.loadEntityNotifExpID != null) return null
   const description = doc.description ?? ''
   let devID: string | undefined
   let channel: string | undefined
@@ -401,32 +437,64 @@ export function resolveRecipients(
 }
 
 /**
- * One engine trigger document for a device × channel × severity. Pure —
- * every account-varying input (category id, last value) comes resolved.
+ * The text-and-recipients half of an alert document, shared by per-device
+ * triggers and cluster alerts (services/clusterTriggers.ts). Everything
+ * here is identity-agnostic: the caller names the document through
+ * `titleTag` / `escalationTitleTag`, the human subject through `subject`,
+ * and the ownership slot through `markerSlot`.
  */
-export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
-  const { row, sensor, channel, severity, limit, entry, contacts } = input
+export interface AlertContentInput {
+  /** Warning prefix, e.g. "Cooling Fan Velocity Warning (D35)". */
+  slot: string
+  sensor: CbmSensorKey
+  severity: CbmLevel
+  /** Effective numeric limit (rightExp keeps the exact value). */
+  limit: number
+  /** Real unit (deviceData/display); text uses engineUnitLabel of it. */
+  unit: string
+  /** Title identity after "{sensor} {Warn|Crit} ", e.g. "FLVM_A2205 D35". */
+  titleTag: string
+  /** Identity in "Esc{n} {sensor} {sev} {tag}" (devID drops the channel). */
+  escalationTitleTag: string
+  /** Subject of the description sentence, e.g. the channel display name. */
+  subject: string
+  /** Slot inside the MANAGED_MARKER parentheses, e.g. "devID/D35/warning". */
+  markerSlot: string
+  entry: SensorAlertEntry
+  contacts: Contact[]
+  eventCategoryId: string | null
+  escalationCategoryIds: (string | null)[]
+}
+
+export interface AlertContent {
+  title: string
+  message: string
+  description: string
+  /** Base occurrence count (duration ÷ poll rate), derived at build time. */
+  occValue: number
+  nType: NType
+  selectedContacts: TriggerContact[]
+  eventTags: string[]
+  activeEscalation: boolean
+  escalationMatrix: TriggerEscalationEntry[]
+  warnings: string[]
+}
+
+export function composeAlertContent(input: AlertContentInput): AlertContent {
+  const { slot, sensor, severity, limit, unit, entry, contacts } = input
   const warnings: string[] = []
   const sensorConfig = CBM_CONFIG.sensors[sensor]
   const severityLabel = CBM_CONFIG.severity[severity].label
-  const slot = `${row.devName} ${sensorConfig.label} ${severityLabel} (${channel})`
 
-  const deviceSensors = row.raw.sensors ?? []
-  const channelMeta = deviceSensors.find((s) => s.sensorId === channel)
-  const channelName = channelMeta?.sensorName || `${sensorConfig.label} ${channel}`
-  // `||`, not `??`: an empty-string unitSelected entry must fall back too.
-  const unit = row.raw.unitSelected?.[channel] || sensorConfig.defaultUnit
-  const leftExp = `${row.devID}_${channel}`
-
-  // Title = "{sensor} {Warn|Crit} {devID} {channel}", within SMS_FIELD_MAX.
-  // Titles are unique account-wide and devID + channel + severity is the
-  // smallest unique key, so a duplicate-title rejection can only mean an
-  // unmanaged orphan of ours — surfaced as a warning, never worked around
-  // by creating a second alerting trigger. The platform appends the device
-  // name to the email subject itself ("ALERT: {title} {devName}").
+  // Title = "{sensor} {Warn|Crit} {tag}", within SMS_FIELD_MAX. Titles are
+  // unique account-wide and the tag is the smallest unique key, so a
+  // duplicate-title rejection can only mean an unmanaged orphan of ours —
+  // surfaced as a warning, never worked around by creating a second
+  // alerting trigger. The platform appends the device name to the email
+  // subject itself ("ALERT: {title} {devName}").
   const sensorShort = sensorConfig.smsLabel
   const severityShort = CBM_CONFIG.severity[severity].smsLabel
-  const title = sanitizeTriggerText(`${sensorShort} ${severityShort} ${row.devID} ${channel}`)
+  const title = sanitizeTriggerText(`${sensorShort} ${severityShort} ${input.titleTag}`)
   checkSmsLength(slot, 'title', title, warnings)
   const unitText = engineUnitLabel(unit)
   // Text-only rounding so a float limit such as 4.4999999 cannot eat the
@@ -468,7 +536,7 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
   )
   checkSmsLength(slot, 'message', message, warnings)
   const description = sanitizeDescriptionText(
-    `${channelName} above the ${severityWord} limit for more than ${baseDuration}. ${MANAGED_MARKER} (${row.devID}/${channel}/${severity}) — do not edit manually.`,
+    `${input.subject} above the ${severityWord} limit for more than ${baseDuration}. ${MANAGED_MARKER} (${input.markerSlot}) — do not edit manually.`,
   )
 
   const escalationMatrix: TriggerEscalationEntry[] = []
@@ -506,7 +574,7 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
     // Escalation title drops the channel to fit "Esc{n}" into the SMS
     // budget; the trigger document it belongs to still names the channel.
     const levelTitle = sanitizeTriggerText(
-      `Esc${levelNumber} ${sensorShort} ${severityShort} ${row.devID}`,
+      `Esc${levelNumber} ${sensorShort} ${severityShort} ${input.escalationTitleTag}`,
     )
     const levelMessage = sanitizeTriggerText(
       `Above ${limitText} ${unitText} for ${compactDurationLabel(levelCondition)}`,
@@ -518,7 +586,7 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
       title: levelTitle,
       message: levelMessage,
       description: sanitizeDescriptionText(
-        `${channelName} above the ${severityWord} limit for more than ${levelDuration} — escalation ${levelNumber}. ${MANAGED_MARKER} (${row.devID}/${channel}/${severity}) — do not edit manually.`,
+        `${input.subject} above the ${severityWord} limit for more than ${levelDuration} — escalation ${levelNumber}. ${MANAGED_MARKER} (${input.markerSlot}) — do not edit manually.`,
       ),
       messageType: 'createMessage',
       selectedContacts: levelContacts.resolved,
@@ -537,50 +605,97 @@ export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
     })
   }
 
+  return {
+    title,
+    message,
+    description,
+    // Derived from the duration at build time rather than read from the
+    // stored occValue, so a poll-rate change reaches already-loaded policies.
+    occValue: occFromDuration(baseCondition.time, baseCondition.timeFormat),
+    nType: N_TYPE[alertTypeFor(entry.base, severity)],
+    selectedContacts: base.resolved,
+    eventTags: input.eventCategoryId ? [input.eventCategoryId] : [],
+    activeEscalation: escalationMatrix.length > 0,
+    escalationMatrix,
+    warnings,
+  }
+}
+
+/**
+ * One engine trigger document for a device × channel × severity. Pure —
+ * every account-varying input (category id, last value) comes resolved.
+ */
+export function buildTriggerPayload(input: BuildTriggerInput): BuiltTrigger {
+  const { row, sensor, channel, severity, limit, entry, contacts } = input
+  const sensorConfig = CBM_CONFIG.sensors[sensor]
+  const severityLabel = CBM_CONFIG.severity[severity].label
+  const slot = `${row.devName} ${sensorConfig.label} ${severityLabel} (${channel})`
+
+  const deviceSensors = row.raw.sensors ?? []
+  const channelMeta = deviceSensors.find((s) => s.sensorId === channel)
+  const channelName = channelMeta?.sensorName || `${sensorConfig.label} ${channel}`
+  // `||`, not `??`: an empty-string unitSelected entry must fall back too.
+  const unit = row.raw.unitSelected?.[channel] || sensorConfig.defaultUnit
+  const leftExp = `${row.devID}_${channel}`
+
+  const content = composeAlertContent({
+    slot,
+    sensor,
+    severity,
+    limit,
+    unit,
+    titleTag: `${row.devID} ${channel}`,
+    escalationTitleTag: row.devID,
+    subject: channelName,
+    markerSlot: `${row.devID}/${channel}/${severity}`,
+    entry,
+    contacts,
+    eventCategoryId: input.eventCategoryId,
+    escalationCategoryIds: input.escalationCategoryIds,
+  })
+
   const payload: TriggerPayload = {
     state: input.state,
     deviceData: [{ sensorId: channel, sensorName: channelName, unit }],
     devID: row.devID,
-    title,
+    title: content.title,
     customShow: `1*${leftExp}+0`,
     leftExp,
     // 2 = greater-than ("Processed Reading g <limit>" in the platform UI).
     operator: 2,
     rightExp: limit,
     rightExpType: 'number',
-    message,
+    message: content.message,
     messageType: 'createMessage',
-    description,
+    description: content.description,
     checkRange: false,
     checkCustomRange: false,
-    // Derived from the duration at build time rather than read from the
-    // stored occValue, so a poll-rate change reaches already-loaded policies.
-    occValue: occFromDuration(baseCondition.time, baseCondition.timeFormat),
-    nType: N_TYPE[alertTypeFor(entry.base, severity)],
+    occValue: content.occValue,
+    nType: content.nType,
     soundAlarmConfig: { active: false, alarmTone: 'assets/sounds/alarm.mp3', alarmDurationInSec: 30 },
     scope: { [leftExp]: input.lastValue ?? '0' },
     type: 1,
     condition: `Processed Reading g ${limit}`,
-    selectedContacts: base.resolved,
+    selectedContacts: content.selectedContacts,
     intervals: [],
     timezone: currentTimezone(),
-    eventTags: input.eventCategoryId ? [input.eventCategoryId] : [],
+    eventTags: content.eventTags,
     tags: ['hidden'],
-    activeEscalation: escalationMatrix.length > 0,
-    escalationMatrix,
+    activeEscalation: content.activeEscalation,
+    escalationMatrix: content.escalationMatrix,
   }
 
-  return { payload, warnings }
+  return { payload, warnings: content.warnings }
 }
 
-interface NotifexpResponse {
+export interface NotifexpResponse {
   success: boolean
   data?: { _id?: string }
   errors?: unknown[]
 }
 
 /** Surface the platform's own error text (e.g. duplicate-title) verbatim. */
-function serverMessage(response: NotifexpResponse, fallback: string): string {
+export function serverMessage(response: NotifexpResponse, fallback: string): string {
   return Array.isArray(response.errors) && response.errors.length > 0
     ? response.errors.map(String).join('; ')
     : fallback

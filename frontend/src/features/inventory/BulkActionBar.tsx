@@ -25,18 +25,23 @@ export interface BulkClipboardInfo {
 interface BulkActionBarProps {
   count: number
   sensorLabel: string
+  /** What a selected row is — "device" (default) or "cluster". */
+  noun?: string
   clipboard: BulkClipboardInfo | null
-  /** Copy is available only with exactly one device selected. */
+  /** Copy is available only with exactly one row selected. */
   canCopy: boolean
   onEnable: () => void
   onDisable: () => void
-  onApplyThresholds: (override: ThresholdOverride) => void
+  /** Absent → the Apply Thresholds button is hidden (cluster limits are
+   *  part of the group identity, not a policy field). */
+  onApplyThresholds?: (override: ThresholdOverride) => void
   onApplyEscalation: () => void
   onCopyConfiguration: () => void
   onDeleteEscalation: () => void
   /** Clears the base notification — and, with it, the escalation chain. */
   onDeleteBase: () => void
-  onExportSelected: () => void
+  /** Absent → the Export button is hidden. */
+  onExportSelected?: () => void
   onPaste: () => void
   onClear: () => void
 }
@@ -48,6 +53,7 @@ interface BulkActionBarProps {
 export function BulkActionBar({
   count,
   sensorLabel,
+  noun = 'device',
   clipboard,
   canCopy,
   onEnable,
@@ -89,7 +95,7 @@ export function BulkActionBar({
       <div className="bulk-action-bar" role="toolbar" aria-label="Bulk actions">
         <div className="bulk-bar-left">
           <span className="bulk-count">
-            {count} device{count === 1 ? '' : 's'} selected
+            {count} {noun}{count === 1 ? '' : 's'} selected
           </span>
           <LinkButton type="Action" size="Small" label="Clear selection" onClick={onClear} />
         </div>
@@ -108,13 +114,15 @@ export function BulkActionBar({
             leadingIcon={<PauseCircle size={15} />}
             onClick={onDisable}
           />
-          <Button
-            variant="Secondary"
-            size="Small"
-            label="Apply Thresholds"
-            leadingIcon={<SlidersHorizontal size={15} />}
-            onClick={() => setThresholdsOpen(true)}
-          />
+          {onApplyThresholds && (
+            <Button
+              variant="Secondary"
+              size="Small"
+              label="Apply Thresholds"
+              leadingIcon={<SlidersHorizontal size={15} />}
+              onClick={() => setThresholdsOpen(true)}
+            />
+          )}
           <Button
             variant="Secondary"
             size="Small"
@@ -130,13 +138,15 @@ export function BulkActionBar({
             isDisabled={!canCopy}
             onClick={onCopyConfiguration}
           />
-          <Button
-            variant="Secondary"
-            size="Small"
-            label="Export Selected"
-            leadingIcon={<Download size={15} />}
-            onClick={onExportSelected}
-          />
+          {onExportSelected && (
+            <Button
+              variant="Secondary"
+              size="Small"
+              label="Export Selected"
+              leadingIcon={<Download size={15} />}
+              onClick={onExportSelected}
+            />
+          )}
           <span ref={moreRef}>
             <Button
               variant="Gray"
@@ -179,7 +189,7 @@ export function BulkActionBar({
           document.body,
         )}
 
-      {thresholdsOpen && (
+      {thresholdsOpen && onApplyThresholds && (
         <BulkThresholdsModal
           count={count}
           sensorLabel={sensorLabel}
@@ -216,7 +226,7 @@ export function BulkActionBar({
           }
         >
           <ModalBody
-            bodyText={`This removes every ${sensorLabel} escalation level from ${count} selected device${count === 1 ? '' : 's'}. Status stays unchanged.`}
+            bodyText={`This removes every ${sensorLabel} escalation level from ${count} selected ${noun}${count === 1 ? '' : 's'}. Status stays unchanged.`}
           />
         </Modal>
       )}
@@ -246,7 +256,7 @@ export function BulkActionBar({
           }
         >
           <ModalBody
-            bodyText={`This removes the ${sensorLabel} base notification from ${count} selected device${count === 1 ? '' : 's'}. Their escalation levels go with it — the alert cannot run without a base.`}
+            bodyText={`This removes the ${sensorLabel} base notification from ${count} selected ${noun}${count === 1 ? '' : 's'}. Their escalation levels go with it — the alert cannot run without a base.`}
           />
         </Modal>
       )}
@@ -279,7 +289,7 @@ export function BulkActionBar({
           <ModalBody
             bodyText={`Applies the copied ${clipboard.sensorLabel} ${
               clipboard.mode === 'full' ? 'policy (status + escalations)' : 'escalation chain'
-            } (${clipboard.levels} level${clipboard.levels === 1 ? '' : 's'}) to ${count} selected device${count === 1 ? '' : 's'}, replacing their current ${clipboard.mode === 'full' ? 'policy' : 'escalations'}.`}
+            } (${clipboard.levels} level${clipboard.levels === 1 ? '' : 's'}) to ${count} selected ${noun}${count === 1 ? '' : 's'}, replacing their current ${clipboard.mode === 'full' ? 'policy' : 'escalations'}.`}
           />
         </Modal>
       )}

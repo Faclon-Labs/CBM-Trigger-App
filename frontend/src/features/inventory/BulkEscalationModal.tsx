@@ -28,6 +28,8 @@ interface BulkEscalationModalProps {
   isOpen: boolean
   count: number
   sensorLabel: string
+  /** What a selected row is — "device" (default) or "cluster". */
+  noun?: string
   contacts: Contact[]
   /** Ordering window for a slot across ALL selected devices. */
   boundsForSlot: (slot: ApplySlot) => SeverityBounds
@@ -53,6 +55,7 @@ export function BulkEscalationModal(props: BulkEscalationModalProps) {
 function BulkEscalationModalInner({
   count,
   sensorLabel,
+  noun = 'device',
   contacts,
   boundsForSlot,
   onApply,
@@ -68,7 +71,7 @@ function BulkEscalationModalInner({
       header={
         <ModalHeader
           title={`Apply Escalation — ${sensorLabel}`}
-          subtitle={`Configures the selected notification on ${count} device${count === 1 ? '' : 's'}; other levels and status are unchanged.`}
+          subtitle={`Configures the selected notification on ${count} ${noun}${count === 1 ? '' : 's'}; other levels and status are unchanged.`}
           onClose={onClose}
         />
       }

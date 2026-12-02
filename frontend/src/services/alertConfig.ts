@@ -434,7 +434,7 @@ interface PackedBlob {
 const canCompress = () =>
   typeof CompressionStream !== 'undefined' && typeof DecompressionStream !== 'undefined'
 
-async function packBlob(value: unknown): Promise<unknown> {
+export async function packBlob(value: unknown): Promise<unknown> {
   if (!canCompress()) return value
   const stream = new Blob([JSON.stringify(value)])
     .stream()
@@ -449,7 +449,7 @@ async function packBlob(value: unknown): Promise<unknown> {
 }
 
 /** Packed blob → parsed JSON; anything else passes through unchanged. */
-async function unpackBlob(stored: unknown): Promise<unknown> {
+export async function unpackBlob(stored: unknown): Promise<unknown> {
   const gz = (stored as PackedBlob | null | undefined)?.gz
   if (typeof gz !== 'string' || !canCompress()) return stored
   try {
@@ -700,6 +700,58 @@ function sanitizeTriggerRefs(raw: unknown): TriggerRefMap | undefined {
 }
 
 /**
+ * One stored policy entry → clean SensorAlertEntry (or null for junk).
+ * Shared by the device config sanitizer below and the cluster config
+ * sanitizer (services/clusterConfig.ts) so both normalize storage the
+ * same way, legacy migrations included.
+ */
+export function sanitizeSensorEntry(entry: unknown): SensorAlertEntry | null {
+  if (entry == null || typeof entry !== 'object') return null
+  const rawEscalations = (entry as { escalations?: unknown }).escalations
+  const escalations: EscalationLevel[] = (Array.isArray(rawEscalations) ? rawEscalations : [])
+    .filter((e): e is Record<string, unknown> => e != null && typeof e === 'object')
+    .map(sanitizeEscalation)
+  let base = sanitizeBase((entry as { base?: unknown }).base) ?? undefined
+  if (!base && escalations[0] && escalations[0].recipients.length > 0) {
+    // Legacy config predating the Base Limit column: the base trigger
+    // used to be implied by level 1 — seed it so alerts keep firing.
+    base = defaultBase([...escalations[0].recipients])
+  }
+  const rawOverride = (entry as { thresholdOverride?: unknown }).thresholdOverride
+  let thresholdOverride: ThresholdOverride | undefined
+  if (rawOverride != null && typeof rawOverride === 'object') {
+    const warning = Number((rawOverride as { warning?: unknown }).warning)
+    const critical = Number((rawOverride as { critical?: unknown }).critical)
+    const clean: ThresholdOverride = {}
+    if (Number.isFinite(warning)) clean.warning = warning
+    if (Number.isFinite(critical)) clean.critical = critical
+    if (clean.warning != null || clean.critical != null) thresholdOverride = clean
+  }
+  const rawModified = (entry as { lastModified?: unknown }).lastModified
+  const modifiedAt =
+    rawModified != null &&
+    typeof rawModified === 'object' &&
+    typeof (rawModified as { at?: unknown }).at === 'string'
+      ? { at: (rawModified as { at: string }).at }
+      : undefined
+  const channels = cleanChannels((entry as { channels?: unknown }).channels, base, escalations)
+  const severities = cleanSeverities(
+    (entry as { severities?: unknown }).severities,
+    base,
+    escalations,
+  )
+  return {
+    enabled: Boolean((entry as { enabled?: unknown }).enabled),
+    escalations,
+    ...(base ? { base } : {}),
+    ...(channels ? { channels } : {}),
+    ...(severities ? { severities } : {}),
+    ...(thresholdOverride ? { thresholdOverride } : {}),
+    ...(modifiedAt ? { lastModified: modifiedAt } : {}),
+  }
+}
+
+/**
  * The stored doc is external JSON — normalize it so no shape (missing
  * escalations array, non-string recipients, junk numbers) can reach the
  * render path. Unknown device/sensor keys pass through harmlessly.
@@ -714,53 +766,8 @@ function sanitizeAlertConfig(stored: unknown): CbmAlertConfig | null {
     if (sensors == null || typeof sensors !== 'object') continue
     const cleanSensors: CbmAlertConfig['devices'][string] = {}
     for (const [sensor, entry] of Object.entries(sensors as Record<string, unknown>)) {
-      if (entry == null || typeof entry !== 'object') continue
-      const rawEscalations = (entry as { escalations?: unknown }).escalations
-      const escalations: EscalationLevel[] = (Array.isArray(rawEscalations) ? rawEscalations : [])
-        .filter((e): e is Record<string, unknown> => e != null && typeof e === 'object')
-        .map(sanitizeEscalation)
-      let base = sanitizeBase((entry as { base?: unknown }).base) ?? undefined
-      if (!base && escalations[0] && escalations[0].recipients.length > 0) {
-        // Legacy config predating the Base Limit column: the base trigger
-        // used to be implied by level 1 — seed it so alerts keep firing.
-        base = defaultBase([...escalations[0].recipients])
-      }
-      const rawOverride = (entry as { thresholdOverride?: unknown }).thresholdOverride
-      let thresholdOverride: ThresholdOverride | undefined
-      if (rawOverride != null && typeof rawOverride === 'object') {
-        const warning = Number((rawOverride as { warning?: unknown }).warning)
-        const critical = Number((rawOverride as { critical?: unknown }).critical)
-        const clean: ThresholdOverride = {}
-        if (Number.isFinite(warning)) clean.warning = warning
-        if (Number.isFinite(critical)) clean.critical = critical
-        if (clean.warning != null || clean.critical != null) thresholdOverride = clean
-      }
-      const rawModified = (entry as { lastModified?: unknown }).lastModified
-      const modifiedAt =
-        rawModified != null &&
-        typeof rawModified === 'object' &&
-        typeof (rawModified as { at?: unknown }).at === 'string'
-          ? { at: (rawModified as { at: string }).at }
-          : undefined
-      const channels = cleanChannels(
-        (entry as { channels?: unknown }).channels,
-        base,
-        escalations,
-      )
-      const severities = cleanSeverities(
-        (entry as { severities?: unknown }).severities,
-        base,
-        escalations,
-      )
-      cleanSensors[sensor as CbmSensorKey] = {
-        enabled: Boolean((entry as { enabled?: unknown }).enabled),
-        escalations,
-        ...(base ? { base } : {}),
-        ...(channels ? { channels } : {}),
-        ...(severities ? { severities } : {}),
-        ...(thresholdOverride ? { thresholdOverride } : {}),
-        ...(modifiedAt ? { lastModified: modifiedAt } : {}),
-      }
+      const cleanEntry = sanitizeSensorEntry(entry)
+      if (cleanEntry) cleanSensors[sensor as CbmSensorKey] = cleanEntry
     }
     clean.devices[devID] = cleanSensors
   }

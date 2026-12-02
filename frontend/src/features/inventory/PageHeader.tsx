@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { History, Upload } from 'lucide-react'
+import { History, Settings, Upload } from 'lucide-react'
 import { Button } from '@faclon-labs/design-sdk/Button'
 import { Spinner } from '@faclon-labs/design-sdk/Spinner'
 import { Indicator } from '@faclon-labs/design-sdk/Indicator'
@@ -18,6 +18,7 @@ interface PageHeaderProps {
   lastSavedAt: number | null
   onRetrySync: () => void
   onOpenImport: () => void
+  onOpenSettings: () => void
 }
 
 function relativeTime(timestamp: number, now: number): string {
@@ -263,6 +264,7 @@ export function PageHeader({
   lastSavedAt,
   onRetrySync,
   onOpenImport,
+  onOpenSettings,
 }: PageHeaderProps) {
   return (
     <header className="page-header">
@@ -287,6 +289,17 @@ export function PageHeader({
           leadingIcon={<Upload size={16} />}
           onClick={onOpenImport}
         />
+        <Tooltip bodyText="App settings" placement="Bottom">
+          <button
+            type="button"
+            className="page-settings-btn"
+            data-testid="open-settings"
+            aria-label="App settings"
+            onClick={onOpenSettings}
+          >
+            <Settings size={16} />
+          </button>
+        </Tooltip>
       </div>
     </header>
   )

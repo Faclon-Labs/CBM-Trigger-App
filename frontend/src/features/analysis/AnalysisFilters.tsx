@@ -88,6 +88,7 @@ export function AnalysisFiltersBar({
           </SelectInput>
         </div>
 
+        {assetTypeOptions.length > 0 && (
         <div className="filter-field">
           <SelectInput label="Asset type" placeholder="All" leadingIcon={<Wrench size={15} />} value={filters.assetType ?? 'All'}>
             <ActionListItem
@@ -107,6 +108,7 @@ export function AnalysisFiltersBar({
             ))}
           </SelectInput>
         </div>
+        )}
 
         <div className="filter-field">
           <SelectInput

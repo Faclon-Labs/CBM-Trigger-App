@@ -23,6 +23,12 @@
    <body>, so a page-scoped block would leave their tokens undefined. */
 
 :root {
+  /* Type scale — one place to retune the whole app's text sizes. */
+  --fs-2xs: 10px;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-base: 13px;
+  --fs-md: 14px;
   /* Surfaces + text (SDK aliases → flip automatically). */
   --surface-default: var(--background-surface-intense, #fff);
   --surface-raised: var(--background-surface-subtle, #f4f4f5);
@@ -157,8 +163,8 @@
 
 .page-title {
   margin: 0;
-  font-size: 22px;
-  font-weight: 700;
+  font-size: 20px;
+  font-weight: 650;
   line-height: 1.3;
   letter-spacing: -0.015em;
   color: var(--text-default-primary, #18181b);
@@ -166,7 +172,7 @@
 
 .page-subtitle {
   margin: var(--spacing-4, 4px) 0 0;
-  font-size: 14px;
+  font-size: var(--fs-md, 14px);
   color: var(--text-default-secondary, #5f5f66);
   max-width: 640px;
 }
@@ -270,7 +276,7 @@
 }
 
 .filter-viewmode .fds-switch-btn__label {
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
   font-weight: 600;
   color: inherit;
 }
@@ -296,7 +302,7 @@
 }
 
 .filter-toolbar .filter-clear-chip .fds-btn__label {
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   line-height: 22px;
 }
 
@@ -325,7 +331,7 @@
 
 .filter-toolbar .fds-field-header,
 .filter-toolbar .fds-field-header * {
-  font-size: 11px;
+  font-size: var(--fs-xs, 11px);
   font-weight: 600;
   line-height: 14px;
   letter-spacing: 0.04em;
@@ -414,7 +420,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
 
 .fds-dropdown-menu .fds-action-list-item__title,
 .fds-select-input__popover .fds-action-list-item__title {
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
   font-weight: 500;
   color: var(--text-default-primary, #27272a);
 }
@@ -478,7 +484,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
   padding: 0 6px;
   border: 1px solid var(--border-gray-subtle, #e4e4e7);
   border-radius: var(--radius-4, 4px);
-  font-size: 11px;
+  font-size: var(--fs-xs, 11px);
   line-height: 18px;
   color: var(--text-default-tertiary, #a1a1aa);
   background: var(--surface-raised, #fafafa);
@@ -554,7 +560,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
 .inventory-count {
   margin: var(--spacing-12, 12px) 0 0;
   color: var(--text-default-secondary, #5f5f66);
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
 }
 
 /* ── Device detail drawer ───────────────────────────────────────────── */
@@ -583,7 +589,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
   align-items: center;
   gap: var(--spacing-8, 8px);
   margin: 0;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -600,7 +606,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
 
 .drawer-section-hint {
   margin: -4px 0 0;
-  font-size: 11px;
+  font-size: var(--fs-xs, 11px);
   color: var(--text-default-tertiary, #a1a1aa);
 }
 
@@ -619,7 +625,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
   border: 1px solid var(--border-gray-subtle, #ececef);
   border-radius: 10px;
   background: var(--surface-default, #fff);
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
 }
 
 .drawer-threshold-row.is-invalid {
@@ -684,12 +690,12 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
 
 .drawer-policy-sensor {
   font-weight: 600;
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
 }
 
 .drawer-policy-empty {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   color: var(--text-default-tertiary, #a1a1aa);
 }
 
@@ -708,7 +714,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
      icons, which baseline alignment would hang below the text. */
   align-items: center;
   gap: var(--spacing-8, 8px);
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
 }
 
 .drawer-chain-recipients {
@@ -720,7 +726,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
 
 .drawer-modified {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--fs-xs, 11px);
   color: var(--text-default-tertiary, #a1a1aa);
 }
 
@@ -728,7 +734,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
   display: flex;
   gap: var(--spacing-12, 12px);
   padding: var(--spacing-4, 4px) 0;
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
 }
 
 .drawer-kv > span:last-child {
@@ -785,13 +791,13 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
 
 .escalation-popover-title {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--fs-md, 14px);
   font-weight: 600;
 }
 
 .escalation-popover-subtitle {
   margin: 2px 0 0;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   color: var(--text-default-secondary, #5f5f66);
 }
 
@@ -841,7 +847,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
 }
 
 .bulk-count {
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
   font-weight: 600;
 }
 
@@ -872,7 +878,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
 
 .threshold-panel-hint {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   color: var(--text-default-tertiary, #a1a1aa);
 }
 
@@ -964,7 +970,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
 }
 
 .sync-progress-label {
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   font-weight: 600;
   color: var(--text-accent-blue, #1d4ed8);
   white-space: nowrap;
@@ -1018,7 +1024,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
   padding: 3px 10px;
   border-radius: 999px;
   border: 1px solid transparent;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   font-weight: 600;
   line-height: 18px;
   white-space: nowrap;
@@ -1088,7 +1094,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
   gap: 12px;
   padding: 10px 14px;
   border-bottom: 1px solid var(--color-border-secondary, #e2e5ea);
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   font-weight: 600;
   color: var(--color-text-secondary, #5a6272);
   text-transform: uppercase;
@@ -1203,7 +1209,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
    used to shove the input below the unit toggle. */
 .buffer-label {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
   font-weight: 600;
   color: var(--text-default-primary, #27272a);
 }
@@ -1241,7 +1247,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-8, 8px);
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   font-weight: 600;
   color: var(--text-default-secondary, #5f5f66);
   cursor: pointer;
@@ -1254,7 +1260,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
 /* Shared caption above the two split fields (they only name a severity). */
 .buffer-caption {
   margin: -4px 0 -4px;
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
   font-weight: 600;
   color: var(--text-default-primary, #27272a);
 }
@@ -1304,7 +1310,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
 /* Derived occurrence readout under the duration input (not editable). */
 .occ-hint {
   margin: -8px 0 0;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   color: var(--text-default-tertiary, #a1a1aa);
 }
 
@@ -1326,7 +1332,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
   border: none;
   border-radius: var(--r-chip);
   background: none;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   font-weight: 500;
   color: var(--text-default-secondary, #5f5f66);
   cursor: pointer;
@@ -1351,7 +1357,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
 
 .recipient-label {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
   font-weight: 600;
   color: var(--text-default-secondary, #5f5f66);
 }
@@ -1365,7 +1371,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
 .recipient-empty {
   margin: 0;
   color: var(--text-default-tertiary, #a1a1aa);
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
   padding: var(--spacing-8, 8px);
 }
 
@@ -1387,7 +1393,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
   border-radius: 50%;
   background: var(--tint-accent);
   color: var(--tone-accent);
-  font-size: 10px;
+  font-size: var(--fs-2xs, 10px);
   font-weight: 700;
   letter-spacing: 0.02em;
 }
@@ -1538,12 +1544,12 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
 }
 
 .recipient-row-name {
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
   font-weight: 500;
 }
 
 .recipient-row-email {
-  font-size: 11px;
+  font-size: var(--fs-xs, 11px);
   color: var(--text-default-tertiary, #a1a1aa);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1554,7 +1560,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
 .bulk-error {
   color: var(--text-default-negative, #c4320a);
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
 }
 
 .bulk-config {
@@ -1573,12 +1579,12 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
 .bulk-step-hint {
   margin: 0;
   color: var(--text-default-secondary, #5f5f66);
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
 }
 
 .bulk-skipped {
   color: var(--text-default-secondary, #5f5f66);
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
 }
 
 /* ── Import wizard — vertical guided workflow ───────────────────────── */
@@ -1648,7 +1654,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
   height: 24px;
   border-radius: 50%;
   flex-shrink: 0;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   font-weight: 600;
   background: var(--surface-raised, #f4f4f5);
   color: var(--text-default-tertiary, #a1a1aa);
@@ -1676,7 +1682,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
 
 .wizard-step-title {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
   font-weight: 600;
   line-height: 24px;
 }
@@ -1687,7 +1693,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
 
 .wizard-step-desc {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   color: var(--text-default-tertiary, #a1a1aa);
 }
 
@@ -1715,7 +1721,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
   padding: 3px 10px;
   border-radius: var(--r-chip);
   background: var(--tint-positive);
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
   font-weight: 600;
   color: var(--tone-positive);
 }
@@ -1781,7 +1787,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-4, 4px);
-  font-size: 13px;
+  font-size: var(--fs-base, 13px);
 }
 
 .wizard-preview {
@@ -1793,7 +1799,7 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
 .wizard-preview-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
 }
 
 .wizard-preview-table th,
@@ -1806,5 +1812,224 @@ html[data-nav='keyboard'] .filter-toolbar .fds-text-input__field:has(:focus) {
 .wizard-preview-table th {
   color: var(--text-default-secondary, #5f5f66);
   font-weight: 600;
-  font-size: 11px;
+  font-size: var(--fs-xs, 11px);
+}
+
+/* ── Cluster triggers ──────────────────────────────────────────────── */
+
+/* Device-tab cells whose policy is owned by a cluster: visible but inert. */
+.is-cluster-managed {
+  opacity: 0.55;
+}
+
+.is-cluster-managed .esc-card,
+td.is-cluster-managed .esc-card {
+  cursor: not-allowed;
+}
+
+.device-cluster-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: var(--spacing-6, 6px);
+  padding: 1px var(--spacing-6, 6px);
+  border-radius: 999px;
+  border: 1px solid var(--border-primary-subtle, #bfdbfe);
+  background: var(--surface-primary-subtle, #eff6ff);
+  color: var(--text-primary, #2563eb);
+  font-size: var(--fs-2xs, 10px);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.col-cluster-actions {
+  width: 36px;
+  text-align: center;
+}
+
+.cluster-delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: var(--radius-6, 6px);
+  background: transparent;
+  color: var(--text-default-secondary, #5f5f66);
+  cursor: pointer;
+}
+
+.cluster-delete:hover {
+  background: var(--surface-negative-subtle, #fef2f2);
+  color: var(--text-negative, #e34935);
+}
+
+.limit-none {
+  color: var(--text-default-tertiary, #9ca3af);
+}
+
+.limit-unit {
+  color: var(--text-default-secondary, #5f5f66);
+  font-size: var(--fs-xs, 11px);
+}
+
+/* Leftover cluster policy whose device group no longer exists. */
+.cluster-orphan td {
+  background: var(--surface-notice-subtle, #fff7ed);
+}
+
+.cluster-orphan-text {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-6, 6px);
+  color: var(--text-notice, #d97008);
+  font-size: var(--fs-sm, 12px);
+}
+
+/* Members drawer */
+.cluster-member-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.cluster-member {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-8, 8px);
+  padding: var(--spacing-8, 8px) 0;
+  border-bottom: 1px solid var(--border-gray-subtle, #e4e4e7);
+}
+
+.cluster-member:last-child {
+  border-bottom: none;
+}
+
+.cluster-member-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.cluster-member-name {
+  font-size: var(--fs-base, 13px);
+  font-weight: 500;
+  color: var(--text-default-primary, #18181b);
+}
+
+.cluster-member-id {
+  font-size: var(--fs-xs, 11px);
+  color: var(--text-default-tertiary, #9ca3af);
+}
+
+.cluster-member-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-8, 8px);
+  font-size: var(--fs-xs, 11px);
+  color: var(--text-default-secondary, #5f5f66);
+  white-space: nowrap;
+}
+
+
+/* ── Settings (gear + modal form) ─────────────────────────────────── */
+
+.page-settings-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border-gray-subtle, #e4e4e7);
+  border-radius: var(--r-chip, 8px);
+  background: var(--surface-default, #fff);
+  color: var(--text-default-secondary, #5f5f66);
+  cursor: pointer;
+}
+
+.page-settings-btn:hover {
+  color: var(--text-default-primary, #18181b);
+  border-color: var(--border-gray, #d4d4d8);
+}
+
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-16, 16px);
+}
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-8, 8px);
+}
+
+.settings-section-title {
+  margin: 0;
+  font-size: var(--fs-xs, 11px);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-default-secondary, #5f5f66);
+}
+
+.settings-section-hint {
+  margin: 0;
+  font-size: var(--fs-sm, 12px);
+  color: var(--text-default-tertiary, #9ca3af);
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-12, 12px);
+}
+
+.settings-row-column {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.settings-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-row-label {
+  font-size: var(--fs-base, 13px);
+  font-weight: 500;
+  color: var(--text-default-primary, #18181b);
+}
+
+.settings-row-hint {
+  font-size: var(--fs-sm, 12px);
+  color: var(--text-default-tertiary, #9ca3af);
+}
+
+.settings-area-keys {
+  display: flex;
+  gap: var(--spacing-16, 16px);
+}
+
+.settings-area-key {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-6, 6px);
+  font-size: var(--fs-base, 13px);
+  cursor: pointer;
+}
+
+.settings-warning {
+  margin: 0;
+  padding: var(--spacing-8, 8px) var(--spacing-12, 12px);
+  border-radius: var(--r-chip, 8px);
+  background: var(--surface-notice-subtle, #fff7ed);
+  color: var(--text-notice, #d97008);
+  font-size: var(--fs-sm, 12px);
 }

@@ -99,14 +99,14 @@
 .kpi-number-violet { color: var(--tone-violet); }
 
 .kpi-metric-label {
-  font-size: 12px;
+  font-size: var(--fs-sm, 12px);
   font-weight: 500;
   color: var(--text-default-primary, #27272a);
   white-space: nowrap;
 }
 
 .kpi-metric-scope {
-  font-size: 11px;
+  font-size: var(--fs-xs, 11px);
   color: var(--text-default-tertiary, #a1a1aa);
   white-space: nowrap;
   overflow: hidden;

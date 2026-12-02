@@ -50,7 +50,10 @@ interface InventoryTableProps {
   onToggleSort: () => void
   contacts: Contact[]
   alertConfig: CbmAlertConfig
+  /** The policy to DISPLAY (cluster-managed members show the cluster's). */
   getAlertEntry: (devID: string, sensor: CbmSensorKey) => SensorAlertEntry
+  /** The device's OWN entry — thresholds/overrides are device-owned. */
+  getDeviceEntry: (devID: string, sensor: CbmSensorKey) => SensorAlertEntry
   onToggleEnabled: (devID: string, sensor: CbmSensorKey, enabled: boolean) => void
   /** Base notification (recipients + occurrence value); null removes it. */
   onSetBase: (
@@ -77,6 +80,11 @@ interface InventoryTableProps {
   onTruncateEscalations: (sensor: CbmSensorKey, keepLevels: number) => void
   /** Clicking a device NAME opens the detail drawer. */
   onRowClick: (row: DeviceInventoryRow) => void
+  /** Owning cluster's name for the CURRENT sensor; null = not clustered.
+   *  A clustered row shows the badge and its policy cells lock. */
+  clusterNameFor?: (devID: string) => string | null
+  /** Settings: false removes the Asset Type column. */
+  assetTypeEnabled?: boolean
   /** Escalation column count (page-owned so Excel templates match). */
   escalationColumns: number
   onAddColumn: () => void
@@ -105,12 +113,15 @@ export function InventoryTable({
   contacts,
   alertConfig,
   getAlertEntry,
+  getDeviceEntry,
   onToggleEnabled,
   onSetBase,
   onSetEscalation,
   onSetThresholdOverride,
   onTruncateEscalations,
   onRowClick,
+  clusterNameFor,
+  assetTypeEnabled = true,
   escalationColumns,
   onAddColumn,
   onRemoveColumn,
@@ -160,7 +171,7 @@ export function InventoryTable({
   }
 
   const openThresholds = (row: DeviceInventoryRow) => {
-    const entry = getAlertEntry(row.devID, filters.sensor)
+    const entry = getDeviceEntry(row.devID, filters.sensor)
     setPopoverTarget(null)
     setThresholdTarget({
       devID: row.devID,
@@ -241,9 +252,11 @@ export function InventoryTable({
             <th rowSpan={2} className="col-area">
               Area
             </th>
-            <th rowSpan={2} className="col-asset-type">
-              Asset Type
-            </th>
+            {assetTypeEnabled && (
+              <th rowSpan={2} className="col-asset-type">
+                Asset Type
+              </th>
+            )}
             <th colSpan={2} className="col-limits-group">
               {sensorConfig.label} Limits
             </th>
@@ -281,8 +294,11 @@ export function InventoryTable({
         </thead>
         <tbody>
           {rows.map((row) => {
+            const lockedBy = clusterNameFor?.(row.devID) ?? null
             const entry = getAlertEntry(row.devID, filters.sensor)
-            const issues = rowIssues(row, entry, filters.sensor)
+            // A cluster-managed row keeps its validation icon quiet — the
+            // cluster policy, not this device's, is what alerts now.
+            const issues = lockedBy ? [] : rowIssues(row, entry, filters.sensor)
             const isSelected = selection.selected.has(row.devID)
             return (
               <tr key={row.devID} className={isSelected ? 'row-selected' : undefined}>
@@ -293,14 +309,21 @@ export function InventoryTable({
                     onChange={() => selection.toggle(row.devID)}
                   />
                 </td>
-                <DeviceCell row={row} issues={issues} onOpen={() => onRowClick(row)} />
+                <DeviceCell
+                  row={row}
+                  issues={issues}
+                  onOpen={() => onRowClick(row)}
+                  clusterName={lockedBy}
+                />
                 <td className="col-area">
                   {row.areas.length > 0 ? row.areas.join(', ') : UNKNOWN_BUCKET}
                 </td>
-                <td className="col-asset-type">{row.assetType ?? UNKNOWN_BUCKET}</td>
+                {assetTypeEnabled && (
+                  <td className="col-asset-type">{row.assetType ?? UNKNOWN_BUCKET}</td>
+                )}
                 <ThresholdCells
                   row={row}
-                  entry={entry}
+                  entry={getDeviceEntry(row.devID, filters.sensor)}
                   sensor={filters.sensor}
                   unit={row.units[filters.sensor]}
                   onOpen={() => openThresholds(row)}
@@ -309,12 +332,14 @@ export function InventoryTable({
                   enabled={entry.enabled}
                   deviceLabel={`${row.devName} ${sensorConfig.label}`}
                   onToggle={(enabled) => onToggleEnabled(row.devID, filters.sensor, enabled)}
+                  lockedBy={lockedBy}
                 />
                 <BaseCell
                   base={entry.base}
                   contacts={contacts}
                   channels={entry.channels}
                   onOpen={() => openBase(row)}
+                  lockedBy={lockedBy}
                 />
                 {Array.from({ length: escalationColumns }, (_, level) => (
                   <EscalationCell
@@ -325,6 +350,7 @@ export function InventoryTable({
                     channels={entry.channels}
                     hasNext={level < escalationColumns - 1}
                     onOpen={() => openEscalation(row, level)}
+                    lockedBy={lockedBy}
                   />
                 ))}
               </tr>

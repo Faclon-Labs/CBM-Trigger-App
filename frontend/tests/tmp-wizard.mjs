@@ -18,7 +18,7 @@ await page.getByTestId('inventory-table').waitFor({ timeout: 10000 })
 await page.waitForTimeout(800)
 
 // Header has NO standalone template/export icons anymore
-check('header has only Bulk Upload (Refresh removed for the top loader)', (await page.locator('.page-header button').count()) === 1)
+check('header has exactly Bulk Upload + the Settings gear', (await page.locator('.page-header button').count()) === 2)
 
 // Add an (unconfigured) 2nd escalation column via the header kebab — the
 // downloaded template must include its columns too.

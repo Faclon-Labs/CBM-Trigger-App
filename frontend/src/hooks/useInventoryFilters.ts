@@ -48,11 +48,11 @@ function rowAreas(row: DeviceInventoryRow): string[] {
   return row.areas.length > 0 ? row.areas : [UNKNOWN_BUCKET]
 }
 
-function matchesSearch(row: DeviceInventoryRow, term: string): boolean {
+function matchesSearch(row: DeviceInventoryRow, term: string, withAssetType: boolean): boolean {
   if (row.devName.toLowerCase().includes(term)) return true
   if (row.devID.toLowerCase().includes(term)) return true
   if (rowAreas(row).some((a) => a.toLowerCase().includes(term))) return true
-  if ((row.assetType ?? UNKNOWN_BUCKET).toLowerCase().includes(term)) return true
+  if (withAssetType && (row.assetType ?? UNKNOWN_BUCKET).toLowerCase().includes(term)) return true
   return (row.raw.sensors ?? []).some((s) => s.sensorName?.toLowerCase().includes(term))
 }
 
@@ -61,6 +61,8 @@ export function useInventoryFilters(
   rows: DeviceInventoryRow[],
   assetAreaOptions: string[],
   getEntry: (devID: string, sensor: CbmSensorKey) => SensorAlertEntry,
+  /** Settings: false hides the Electrical/Mechanical dimension. */
+  assetTypeEnabled = true,
 ) {
   const [filters, setFilters] = useState<InventoryFilters>(EMPTY_FILTERS)
 
@@ -86,9 +88,13 @@ export function useInventoryFilters(
     return (row: DeviceInventoryRow, ignoreBound?: 'warning' | 'critical'): boolean => {
       if (filters.areas.length > 0 && !rowAreas(row).some((a) => filters.areas.includes(a)))
         return false
-      if (filters.assetType && (row.assetType ?? UNKNOWN_BUCKET) !== filters.assetType)
+      if (
+        assetTypeEnabled &&
+        filters.assetType &&
+        (row.assetType ?? UNKNOWN_BUCKET) !== filters.assetType
+      )
         return false
-      if (terms.some((term) => !matchesSearch(row, term))) return false
+      if (terms.some((term) => !matchesSearch(row, term, assetTypeEnabled))) return false
 
       const warningActive = ignoreBound !== 'warning' && filters.warningLimits.length > 0
       const criticalActive = ignoreBound !== 'critical' && filters.criticalLimits.length > 0
@@ -108,7 +114,7 @@ export function useInventoryFilters(
       }
       return true
     }
-  }, [filters, getEntry])
+  }, [filters, getEntry, assetTypeEnabled])
 
   /** Distinct effective values per bound, cascaded by the other filters. */
   const limitOptions = useMemo(() => {
@@ -133,19 +139,20 @@ export function useInventoryFilters(
   }, [assetAreaOptions, rows])
 
   const assetTypeOptions = useMemo(() => {
+    if (!assetTypeEnabled) return []
     const options: string[] = CBM_CONFIG.assetTypeRules.map((r) => r.type)
     if (rows.some((r) => r.assetType === null)) {
       options.push(UNKNOWN_BUCKET)
     }
     return options
-  }, [rows])
+  }, [rows, assetTypeEnabled])
 
   const filtered = useMemo(() => rows.filter((row) => rowMatches(row)), [rows, rowMatches])
 
   const activeCount =
     filters.areas.length +
     filters.searchTerms.length +
-    (filters.assetType ? 1 : 0) +
+    (assetTypeEnabled && filters.assetType ? 1 : 0) +
     (filters.search.trim() ? 1 : 0) +
     (filters.configStatus !== 'all' ? 1 : 0) +
     (filters.escalationStatus !== 'all' ? 1 : 0) +

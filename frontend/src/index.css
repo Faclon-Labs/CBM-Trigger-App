@@ -29,4 +29,9 @@ body {
   /* Open, paper-white canvas — sections separate by whitespace, not boxes. */
   background: var(--surface-default, #fff);
   color: var(--text-default-primary, #1a1a1a);
+  /* Industry-grade text rendering: never fake weights Inter ships. */
+  font-synthesis-weight: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }

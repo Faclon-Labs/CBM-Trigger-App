@@ -194,7 +194,14 @@ const unknownDevice = (devID: string): DeviceRef => ({
 })
 
 /** A device is monitored when any sensor policy is enabled with a base. */
-export function isMonitored(config: CbmAlertConfig | null, devID: string): boolean {
+export function isMonitored(
+  config: CbmAlertConfig | null,
+  devID: string,
+  clusterMonitored?: Set<string>,
+): boolean {
+  // Cluster members alert through the cluster's definition; their own
+  // per-device policy is retired, so membership alone means monitored.
+  if (clusterMonitored?.has(devID)) return true
   const sensors = config?.devices[devID]
   if (!sensors) return false
   return Object.values(sensors).some((entry) => entry?.enabled && isConfiguredBase(entry.base))
@@ -299,6 +306,7 @@ export function computeAnalysis(
   window: AnalysisWindow,
   filters: AnalysisFilters,
   timezone: string,
+  clusterMonitored?: Set<string>,
 ): AnalysisResult {
   const refs = new Map<string, DeviceRef>()
   for (const row of devices) refs.set(row.devID, toDeviceRef(row))
@@ -462,7 +470,7 @@ export function computeAnalysis(
   const unmonitored: DeviceRef[] = []
   let monitored = 0
   for (const ref of inventoryRefs) {
-    if (isMonitored(config, ref.devID)) {
+    if (isMonitored(config, ref.devID, clusterMonitored)) {
       monitored++
       if (!alertedAny.has(ref.devID)) healthy.push(ref)
     } else {

@@ -41,7 +41,7 @@ export interface BulkEntry {
  * Quiet ref-persistence saves: retry transient failures with a short
  * backoff; deterministic ones (413 size cap, auth) fail immediately.
  */
-async function saveWithRetry(task: () => Promise<void>): Promise<void> {
+export async function saveWithRetry(task: () => Promise<void>): Promise<void> {
   let lastError: unknown
   for (let attempt = 0; attempt < 3; attempt++) {
     if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 400 * attempt))

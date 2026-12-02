@@ -13,6 +13,8 @@ interface EscalationCellProps {
   /** Chevron connector towards the next escalation column. */
   hasNext: boolean
   onOpen: () => void
+  /** Cluster name when this sensor's policy is cluster-managed (locks the cell). */
+  lockedBy?: string | null
 }
 
 /**
@@ -26,12 +28,21 @@ export function EscalationCell({
   channels,
   hasNext,
   onOpen,
+  lockedBy,
 }: EscalationCellProps) {
   const configured = escalation != null && isConfiguredLevel(escalation)
+  const lockProps = lockedBy
+    ? {
+        disabled: true,
+        title: `Managed by cluster "${lockedBy}" — configure in Cluster view`,
+      }
+    : {}
   return (
-    <td className={`col-escalation${hasNext ? ' has-next' : ''}`}>
+    <td
+      className={`col-escalation${hasNext ? ' has-next' : ''}${lockedBy ? ' is-cluster-managed' : ''}`}
+    >
       {configured ? (
-        <button type="button" className="esc-card" onClick={onOpen}>
+        <button type="button" className="esc-card" onClick={onOpen} {...lockProps}>
           <span className="esc-card-top">
             <span className={`esc-level esc-level-${Math.min(level + 1, 4)}`}>L{level + 1}</span>
             <SlotDuration slot={escalation} />
@@ -51,7 +62,7 @@ export function EscalationCell({
           </span>
         </button>
       ) : (
-        <button type="button" className="esc-card esc-empty" onClick={onOpen}>
+        <button type="button" className="esc-card esc-empty" onClick={onOpen} {...lockProps}>
           <Plus size={14} aria-hidden="true" />
           <span>Configure</span>
           <span className="esc-empty-arrow" aria-hidden="true">
